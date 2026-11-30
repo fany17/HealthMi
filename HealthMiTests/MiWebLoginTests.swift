@@ -59,6 +59,10 @@ final class MiWebLoginTests: XCTestCase {
     }
 
     func testLeadingDotDomain() {
+        XCTAssertNil(MiWebLogin.credentials(from: [
+            cookie(name: "userId", value: "42"),
+            cookie(name: "passToken", value: "untrusted", domain: "account.xiaomi.com.invalid"),
+        ]))
         let credentials = MiWebLogin.credentials(from: [
             cookie(name: "userId", value: "42", domain: ".account.xiaomi.com"),
             cookie(name: "passToken", value: "tok", domain: ".account.xiaomi.com"),

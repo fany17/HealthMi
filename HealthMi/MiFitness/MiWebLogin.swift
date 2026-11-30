@@ -20,7 +20,7 @@ enum MiWebLogin {
     static func credentials(from cookies: [HTTPCookie]) -> (userId: String, passToken: String)? {
         let values = Dictionary(
             cookies
-                .filter { $0.domain.contains("account.xiaomi.com") }
+                .filter { $0.domain.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: ".")) == "account.xiaomi.com" }
                 .map { ($0.name, $0.value) },
             uniquingKeysWith: { _, last in last }
         )
@@ -30,5 +30,61 @@ enum MiWebLogin {
             return nil
         }
         return (userId, passToken)
+    }
+}
+
+// The callback is followed explicitly, validating each hop. The signed data
+// endpoint never follows a redirect carrying the health service cookie.
+final class StopRedirects: NSObject, URLSessionTaskDelegate {
+    func urlSession(_ session: URLSession, task: URLSessionTask,
+                    willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
+                    completionHandler: @escaping @Sendable (URLRequest?) -> Void) { completionHandler(nil) }
+}
+
+enum ServiceCallbackError: Error {
+    case destination, missingCookie, hopLimit
+    case http(Int)
+}
+
+extension MiWebLogin {
+    /// Collect service cookies across the bounded Xiaomi callback chain in an isolated
+    /// in-memory jar. The account login cookie never enters this transport.
+    static func serviceCookies(from callback: URL, protocols: [AnyClass]? = nil,
+                               onRequest: @Sendable () -> Void = {}) async throws -> String {
+        let config = URLSessionConfiguration.ephemeral
+        config.urlCache = nil
+        config.timeoutIntervalForRequest = 15
+        if let protocols { config.protocolClasses = protocols }
+        let jar = config.httpCookieStorage
+        let transport = URLSession(configuration: config, delegate: StopRedirects(), delegateQueue: nil)
+        defer { transport.invalidateAndCancel() }
+        var destination = callback
+        for _ in 0..<6 {
+            try Task.checkCancellation()
+            guard ServiceURL.trusted(destination) else { throw ServiceCallbackError.destination }
+            onRequest()
+            let (_, response) = try await transport.data(for: URLRequest(url: destination))
+            guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+            if let fields = http.allHeaderFields as? [String: String] {
+                let cookies = HTTPCookie.cookies(withResponseHeaderFields: fields, for: destination)
+                jar?.setCookies(cookies, for: destination, mainDocumentURL: destination)
+            }
+            if (300...399).contains(http.statusCode) {
+                guard let location = http.value(forHTTPHeaderField: "Location"),
+                      let next = URL(string: location, relativeTo: destination)?.absoluteURL
+                else { throw ServiceCallbackError.destination }
+                destination = next
+                continue
+            }
+            guard (200..<300).contains(http.statusCode) else { throw ServiceCallbackError.http(http.statusCode) }
+            let allowed: Set<String> = ["serviceToken", "miothealth_serviceToken", "yetAnotherServiceToken",
+                                        "userId", "cUserId", "miothealth_slh", "miothealth_ph"]
+            let accepted = (jar?.cookies ?? []).filter { allowed.contains($0.name) && !$0.value.isEmpty }
+            guard accepted.contains(where: { $0.name == "serviceToken" || $0.name == "miothealth_serviceToken" }),
+                  let header = HTTPCookie.requestHeaderFields(with: accepted)["Cookie"], !header.isEmpty
+            else { throw ServiceCallbackError.missingCookie }
+            return header
+        }
+        throw ServiceCallbackError.hopLimit
     }
 }

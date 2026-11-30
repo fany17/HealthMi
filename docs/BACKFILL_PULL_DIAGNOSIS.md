@@ -8,6 +8,8 @@
 
 回填只替换可匹配的本 App 样本。已有睡眠分期遇到概要、较短的部分响应或同日漏回的午睡时予以保留。新分期覆盖原有分期的时段后，增量也可更新修订。心率按秒和数值去重，同时识别旧版本的样本。HealthMi 的睡眠趋势按可匹配会话的起床日归属，重叠时间只计一次。后台运行轮换起始类型，同步历史记录每轮的原始条目、已完成映射、写入量和失败原因。
 
+iPhone 的冷启动登录和 Mac 现共用小米服务回调处理。临时 Cookie 存储可收集各跳发放的服务 Cookie；每跳都校验 HTTPS 目的地。成功响应无需重复提供账号 Token，登录接口临时返回 503 时保留凭据。覆盖这些行为的模拟登录不会使用真实账号。
+
 iPhone 的模拟取数测试已改为硬性断言，跑出下表中的旧行为时会使构建失败。下文的 54 项检查和 8 个场景记录的是旧版基线。真实账号长短窗口的一致性仍需同一会话验证，新版 Mac 工具会比较同日两边的内容及重复条目次数，仅输出计数。
 
 ## 真实查询观察
@@ -30,9 +32,9 @@ iPhone 的模拟取数测试已改为硬性断言，跑出下表中的旧行为�
 | 30 天回填遇到异常空结果 | App 将较早的 28 天记为已完成。重新打开进度并使用默认续跑时，只会查询最近两天。 | 异常响应对应的分段可重新查询，已正常完成的其他分段仍可续跑。 |
 | 已保存完整睡眠分期，后一次回填只收到同一会话的卧床概要 | 既有模拟检查中，原有两段分期被删除。当前替换逻辑会选中属于同一会话的旧分期。 | 保留已有的详细分期，写入完整修订时只替换能核对的会话样本。 |
 
-取数侧的两个关键分支是 [MiAPIClient 返回列表和分页标记的处理](../HealthMi/MiFitness/MiAPIClient.swift#L237) 与 [MiPagination 根据 has_more 结束查询](../HealthMi/MiFitness/MiPagination.swift#L19)。回填调用正常返回后，[BackfillRunner 写入完成进度](../HealthMi/Sync/BackfillRunner.swift#L78)。睡眠样本替换见 [HealthWriter](../HealthMi/Health/HealthWriter.swift#L124)，早先的模拟验证和其他同步问题见 [排查交接](SYNC_DIAGNOSIS_HANDOFF.md)。
+取数侧的两个关键分支是 [MiAPIClient 返回列表和分页标记的处理](https://github.com/fany17/HealthMi/blob/5817a25d96fdfd9d52cf095a89e9c6a8039c5674/HealthMi/MiFitness/MiAPIClient.swift#L237) 与 [MiPagination 根据 has_more 结束查询](https://github.com/fany17/HealthMi/blob/5817a25d96fdfd9d52cf095a89e9c6a8039c5674/HealthMi/MiFitness/MiPagination.swift#L19)。回填调用正常返回后，[BackfillRunner 写入完成进度](https://github.com/fany17/HealthMi/blob/5817a25d96fdfd9d52cf095a89e9c6a8039c5674/HealthMi/Sync/BackfillRunner.swift#L78)。睡眠样本替换见 [HealthWriter](https://github.com/fany17/HealthMi/blob/5817a25d96fdfd9d52cf095a89e9c6a8039c5674/HealthMi/Health/HealthWriter.swift#L124)，早先的模拟验证和其他同步问题见 [排查交接](SYNC_DIAGNOSIS_HANDOFF.md)。
 
-App 同步历史中的「拉取」计数来自 [映射与批内去重后的样本](../HealthMi/Sync/SyncEngine.swift#L99)。同一次回填应同时记录原始条数、映射后样本数、分段完成情况和写入结果，才有足够信息区分实际漏在哪个环节。
+App 同步历史中的「拉取」计数来自 [映射与批内去重后的样本](https://github.com/fany17/HealthMi/blob/5817a25d96fdfd9d52cf095a89e9c6a8039c5674/HealthMi/Sync/SyncEngine.swift#L99)。同一次回填应同时记录原始条数、映射后样本数、分段完成情况和写入结果，才有足够信息区分实际漏在哪个环节。
 
 ## 新增取数测试
 

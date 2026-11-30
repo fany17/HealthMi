@@ -18,14 +18,6 @@ enum LoginExchangeError: Error {
     }
 }
 
-// The callback is followed explicitly, validating each hop. The signed data
-// endpoint never follows a redirect carrying the health service cookie.
-private final class StopRedirects: NSObject, URLSessionTaskDelegate {
-    func urlSession(_ session: URLSession, task: URLSessionTask,
-                    willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
-                    completionHandler: @escaping (URLRequest?) -> Void) { completionHandler(nil) }
-}
-
 actor ReadOnlyCloud {
     private static let path = "/app/v1/data/get_fitness_data_by_time"
     private let target: URL
@@ -70,10 +62,7 @@ actor ReadOnlyCloud {
     }
 
     static func loginCredentials(from cookies: [HTTPCookie]) -> (userId: String, passToken: String)? {
-        let accountCookies = cookies.filter {
-            $0.domain.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: ".")) == "account.xiaomi.com"
-        }
-        return MiWebLogin.credentials(from: accountCookies)
+        MiWebLogin.credentials(from: cookies)
     }
 
     static func login(cookies: [HTTPCookie], protocols: [AnyClass]? = nil) async throws -> HealthGrant {
@@ -114,41 +103,13 @@ actor ReadOnlyCloud {
     }
 
     static func connect(_ grant: HealthGrant, region: MiRegion, protocols: [AnyClass]? = nil) async throws -> ReadOnlyCloud {
-        let config = configuration()
-        if let protocols { config.protocolClasses = protocols }
-        let jar = config.httpCookieStorage
-        let transport = URLSession(configuration: config, delegate: StopRedirects(), delegateQueue: nil)
-        defer { transport.invalidateAndCancel() }
-        var dest = grant.callback
-        for _ in 0..<6 {
-            try Task.checkCancellation()
-            guard ServiceURL.trusted(dest) else { throw MiAPIError.untrustedDestination }
-            let (_, response) = try await transport.data(for: URLRequest(url: dest))
-            guard let http = response as? HTTPURLResponse else { throw MiAPIError.network }
-            if let fields = http.allHeaderFields as? [String: String] {
-                for cookie in HTTPCookie.cookies(withResponseHeaderFields: fields, for: dest) {
-                    jar?.setCookies([cookie], for: dest, mainDocumentURL: dest)
-                }
-            }
-            if (300...399).contains(http.statusCode) {
-                guard let location = http.value(forHTTPHeaderField: "Location"),
-                      let next = URL(string: location, relativeTo: dest)?.absoluteURL,
-                      ServiceURL.trusted(next) else { throw MiAPIError.untrustedDestination }
-                dest = next
-                continue
-            }
-            guard (200..<300).contains(http.statusCode) else { throw MiAPIError.http(http.statusCode) }
-            // Data requests use only service callback cookies from this in-memory jar.
-            let allowed = Set(["serviceToken", "miothealth_serviceToken", "yetAnotherServiceToken",
-                               "userId", "cUserId", "miothealth_slh", "miothealth_ph"])
-            let accepted = (jar?.cookies ?? []).filter { allowed.contains($0.name) && !$0.value.isEmpty }
-            let names = Set(accepted.map(\.name))
-            guard names.contains("serviceToken") || names.contains("miothealth_serviceToken") else { throw MiAPIError.auth }
-            let header = HTTPCookie.requestHeaderFields(with: accepted)["Cookie"] ?? ""
-            guard !header.isEmpty else { throw MiAPIError.auth }
-            return ReadOnlyCloud(secret: grant.secret, region: region, cookies: header, protocols: protocols)
-        }
-        throw MiAPIError.invalidResponse("callback")
+        do {
+            let cookies = try await MiWebLogin.serviceCookies(from: grant.callback, protocols: protocols)
+            return ReadOnlyCloud(secret: grant.secret, region: region, cookies: cookies, protocols: protocols)
+        } catch ServiceCallbackError.destination { throw MiAPIError.untrustedDestination }
+          catch ServiceCallbackError.missingCookie { throw MiAPIError.auth }
+          catch ServiceCallbackError.hopLimit { throw MiAPIError.invalidResponse("callback") }
+          catch ServiceCallbackError.http(let code) { throw MiAPIError.http(code) }
     }
 
     func fetch(_ key: QueryKey, day: DayWindow) async throws -> [MiItem] {

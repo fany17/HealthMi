@@ -51,6 +51,8 @@ final class FixtureProtocol: URLProtocol {
                                          "location": "https://account.xiaomi.com/fixture-only"]
             switch String(header.dropFirst(cookiePrefix.count)) {
             case "fixture-success": break
+            case "fixture-middle": fields["location"] = "https://account.xiaomi.com/fixture-middle"
+            case "fixture-bad-hop": fields["location"] = "https://account.xiaomi.com/fixture-redirect"
             case "fixture-rejected": fields = ["code": 70016]
             case "fixture-missing": fields = ["code": 0]
             case "fixture-external": fields["location"] = "https://outside.invalid/blocked"
@@ -63,6 +65,11 @@ final class FixtureProtocol: URLProtocol {
             reply(200, ["Content-Type": "application/json"], Data("&&&START&&&".utf8) + json)
         case "/fixture-only":
             reply(200, ["Set-Cookie": PullCase.empty.cookie + "; Path=/; Secure"], Data())
+        case "/fixture-middle":
+            guard request.value(forHTTPHeaderField: "Cookie")?.contains("passToken=") != true else { throw FixtureError.unexpectedRequest }
+            reply(302, ["Set-Cookie": PullCase.empty.cookie + "; Path=/; Secure", "Location": "/fixture-end"], Data())
+        case "/fixture-end":
+            reply(200, [:], Data())
         case "/fixture-redirect":
             reply(302, ["Location": "https://outside.invalid/blocked"], Data())
         default:

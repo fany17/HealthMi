@@ -237,7 +237,7 @@ actor HealthWriter {
         for case let sample as HKQuantitySample in heartRates {
             let reading = sample.quantity.doubleValue(for: .count().unitDivided(by: .minute()))
             guard let bpm = Int(exactly: reading), bpm > 0 else { continue }
-            switch identity(sample) {
+            switch Self.identity(sample) {
             case "\(draft.externalUUID)_avg_hr" where (revision.avgHeartRateBpm ?? 0) <= 0: revision.avgHeartRateBpm = bpm
             case "\(draft.externalUUID)_max_hr" where (revision.maxHeartRateBpm ?? 0) <= 0: revision.maxHeartRateBpm = bpm
             default: break

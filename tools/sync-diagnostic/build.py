@@ -38,8 +38,7 @@ def iphone_pull_sources(temp):
         self.region = .cn
         self.session = fixtureSession
         self.pageDelay = 0
-        self.state = MiSessionState(userId: "fixture", passToken: "fixture",
-                                   ssecurity: Array(FixtureProtocol.secret), cookies: fixtureCookie)
+        self.state = MiSessionState(ssecurity: Array(FixtureProtocol.secret), cookies: fixtureCookie)
     }
 
 """
@@ -50,7 +49,7 @@ def iphone_pull_sources(temp):
     data_type = temp / "SyncDataType.swift"
     data_type.write_text(enum_header + type_source.split(enum_header, 1)[1].split("/// 每类数据的同步游标", 1)[0])
     return [api, data_type, HERE / "AppPullCheck.swift", HERE / "FixtureProtocol.swift", APP / "Support/AppLog.swift",
-            *(FITNESS / name for name in ("MiModels.swift", "MiRegion.swift", "MiPagination.swift", "MiCrypto.swift", "MiSession.swift")),
+            *(FITNESS / name for name in ("MiModels.swift", "MiRegion.swift", "MiPagination.swift", "MiCrypto.swift", "MiSession.swift", "MiWebLogin.swift")),
             *(APP / "Sync" / name for name in ("SyncDateRange.swift", "SyncRunMetrics.swift", "BackfillRunner.swift", "BackfillProgressStore.swift"))]
 
 

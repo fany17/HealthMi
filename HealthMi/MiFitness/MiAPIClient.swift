@@ -82,7 +82,7 @@ actor MiAPIClient {
         config.httpCookieStorage = nil
         config.httpShouldSetCookies = false
         config.timeoutIntervalForRequest = 30
-        self.session = URLSession(configuration: config)
+        self.session = URLSession(configuration: config, delegate: StopRedirects(), delegateQueue: nil)
     }
 
     var isConnected: Bool { state != nil }

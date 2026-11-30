@@ -153,21 +153,6 @@ struct WindowComparison {
     }
 }
 
-enum ServiceURL {
-    static func loginNavigationAllowed(_ url: URL?) -> Bool {
-        guard let url else { return false }
-        if ["about:blank", "about:srcdoc"].contains(url.absoluteString) { return true }
-        return trusted(url)
-    }
-
-    static func trusted(_ url: URL?) -> Bool {
-        guard let url, url.scheme?.lowercased() == "https", url.user == nil, url.password == nil,
-              url.port == nil || url.port == 443, let host = url.host?.lowercased()
-        else { return false }
-        return ["xiaomi.com", "mi.com"].contains { host == $0 || host.hasSuffix("." + $0) }
-    }
-}
-
 enum PageDecoder {
     static func decode(_ obj: [String: Any]) throws -> MiPage {
         guard let code = MiJSON.controlInteger(obj["code"]) else { throw MiAPIError.invalidResponse("code") }

@@ -14,6 +14,23 @@ enum AppPullCheck {
 
         let now = Date(timeIntervalSince1970: Double(FixtureProtocol.afterLastDay - 1))
         let month = SyncDateRange.recent(days: 30, timeZone: MiRegion.cn.timeZone, now: now)
+        let loginCounts = RequestMetrics()
+        let grant = try await MiSessionClient.login(userId: "fixture-user", passToken: "fixture-middle",
+                                                    metrics: loginCounts, protocols: [FixtureProtocol.self])
+        try check(grant.cookies == FixtureProtocol.PullCase.empty.cookie && grant.ssecurity == Array(FixtureProtocol.secret)
+                  && loginCounts.snapshot.requests == 3, "App 冷启动接受未轮换账号 Token 的成功响应，保留中间回调发放的服务 Cookie")
+        for input in ["fixture-external", "fixture-bad-hop"] {
+            do {
+                _ = try await MiSessionClient.login(userId: "fixture-user", passToken: input, protocols: [FixtureProtocol.self])
+                throw FailedCheck(description: "接受了外部回调地址")
+            } catch MiLoginError.badPayload { try check(true, "App 拒绝未授权的服务回调 · " + input) }
+        }
+        do {
+            _ = try await MiSessionClient.login(userId: "fixture-user", passToken: "fixture-http", protocols: [FixtureProtocol.self])
+            throw FailedCheck(description: "认证服务暂时失败误报成功")
+        } catch let error as MiAPIError {
+            try check(!error.isAuthError && error.isRetriable, "登录服务临时故障可延后重试，不误报账号过期")
+        }
         try check(month.startTime == FixtureProtocol.firstSecond && month.endTime == FixtureProtocol.afterLastDay - 1,
                   "App 30 天选择包含首尾日期")
 
