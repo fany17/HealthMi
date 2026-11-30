@@ -5,6 +5,19 @@ struct HealthGrant {
     let callback: URL
 }
 
+enum LoginExchangeError: Error {
+    case missingCookies, malformedResponse, missingFields, timedOut
+
+    var label: String {
+        switch self {
+        case .missingCookies: return "尚未检测到网页登录凭据，请在上方完成登录。"
+        case .malformedResponse: return "运动健康登录接口返回了无法解析的内容，可点击按钮重试。"
+        case .missingFields: return "运动健康登录接口缺少服务密钥或回调地址，可点击按钮重试。"
+        case .timedOut: return "运动健康登录请求超时，当前窗口保留登录状态，可点击按钮重试。"
+        }
+    }
+}
+
 // The callback is followed explicitly, validating each hop. The signed data
 // endpoint never follows a redirect carrying the health service cookie.
 private final class StopRedirects: NSObject, URLSessionTaskDelegate {
@@ -16,6 +29,7 @@ private final class StopRedirects: NSObject, URLSessionTaskDelegate {
 actor ReadOnlyCloud {
     private static let path = "/app/v1/data/get_fitness_data_by_time"
     private let target: URL
+    private let region: MiRegion
     private let secret: [UInt8]
     private let cookies: String
     private let session: URLSession
@@ -32,15 +46,71 @@ actor ReadOnlyCloud {
         return config
     }
 
-    private init(_ grant: HealthGrant, region: MiRegion, cookies: String, protocols: [AnyClass]?) {
+    private init(secret: Data, region: MiRegion, cookies: String, protocols: [AnyClass]?) {
+        self.region = region
         target = URL(string: region.baseURL + Self.path)!
-        secret = Array(grant.secret)
+        self.secret = Array(secret)
         self.cookies = cookies
         let config = Self.configuration()
         if let protocols { config.protocolClasses = protocols }
         config.httpShouldSetCookies = false
         config.httpCookieStorage = nil
         session = URLSession(configuration: config, delegate: StopRedirects(), delegateQueue: nil)
+    }
+
+    static func restore(_ saved: SavedServiceSession, region: MiRegion, protocols: [AnyClass]? = nil) throws -> ReadOnlyCloud {
+        guard saved.region == region.rawValue, !saved.secret.isEmpty, !saved.cookies.isEmpty else {
+            throw SessionCacheError.invalidSession
+        }
+        return ReadOnlyCloud(secret: saved.secret, region: region, cookies: saved.cookies, protocols: protocols)
+    }
+
+    func savedSession() -> SavedServiceSession {
+        SavedServiceSession(region: region.rawValue, secret: Data(secret), cookies: cookies)
+    }
+
+    static func loginCredentials(from cookies: [HTTPCookie]) -> (userId: String, passToken: String)? {
+        let accountCookies = cookies.filter {
+            $0.domain.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: ".")) == "account.xiaomi.com"
+        }
+        return MiWebLogin.credentials(from: accountCookies)
+    }
+
+    static func login(cookies: [HTTPCookie], protocols: [AnyClass]? = nil) async throws -> HealthGrant {
+        guard let credentials = loginCredentials(from: cookies) else {
+            throw LoginExchangeError.missingCookies
+        }
+        let config = configuration()
+        config.httpCookieStorage = nil
+        config.httpShouldSetCookies = false
+        if let protocols { config.protocolClasses = protocols }
+        let transport = URLSession(configuration: config, delegate: StopRedirects(), delegateQueue: nil)
+        defer { transport.invalidateAndCancel() }
+        var request = URLRequest(url: URL(string: "https://account.xiaomi.com/pass/serviceLogin?_json=true&sid=miothealth")!)
+        request.timeoutInterval = 15
+        request.setValue("userId=\(credentials.userId); passToken=\(credentials.passToken)", forHTTPHeaderField: "Cookie")
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await transport.data(for: request)
+        } catch let error as URLError where error.code == .timedOut {
+            throw LoginExchangeError.timedOut
+        }
+        try Task.checkCancellation()
+        guard let http = response as? HTTPURLResponse else { throw MiAPIError.network }
+        guard http.statusCode == 200 else { throw MiAPIError.http(http.statusCode) }
+        let prefix = "&&&START&&&"
+        guard let text = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
+              text.hasPrefix(prefix),
+              let fields = MiJSON.object(from: Data(text.dropFirst(prefix.count).utf8))
+        else { throw LoginExchangeError.malformedResponse }
+        if let code = MiJSON.int(fields["code"]), code != 0 { throw MiAPIError.service(code) }
+        guard let encoded = fields["ssecurity"] as? String,
+              let secret = Data(base64Encoded: encoded), !secret.isEmpty,
+              let location = fields["location"] as? String, let callback = URL(string: location)
+        else { throw LoginExchangeError.missingFields }
+        guard ServiceURL.trusted(callback) else { throw MiAPIError.untrustedDestination }
+        return HealthGrant(secret: secret, callback: callback)
     }
 
     static func connect(_ grant: HealthGrant, region: MiRegion, protocols: [AnyClass]? = nil) async throws -> ReadOnlyCloud {
@@ -68,8 +138,7 @@ actor ReadOnlyCloud {
                 continue
             }
             guard (200..<300).contains(http.statusCode) else { throw MiAPIError.http(http.statusCode) }
-            // Only service callback cookies, from this new in-memory jar. Never
-            // access account-wide passToken, Safari cookies or a device Keychain.
+            // Data requests use only service callback cookies from this in-memory jar.
             let allowed = Set(["serviceToken", "miothealth_serviceToken", "yetAnotherServiceToken",
                                "userId", "cUserId", "miothealth_slh", "miothealth_ph"])
             let accepted = (jar?.cookies ?? []).filter { allowed.contains($0.name) && !$0.value.isEmpty }
@@ -77,17 +146,30 @@ actor ReadOnlyCloud {
             guard names.contains("serviceToken") || names.contains("miothealth_serviceToken") else { throw MiAPIError.auth }
             let header = HTTPCookie.requestHeaderFields(with: accepted)["Cookie"] ?? ""
             guard !header.isEmpty else { throw MiAPIError.auth }
-            return ReadOnlyCloud(grant, region: region, cookies: header, protocols: protocols)
+            return ReadOnlyCloud(secret: grant.secret, region: region, cookies: header, protocols: protocols)
         }
         throw MiAPIError.invalidResponse("callback")
     }
 
     func fetch(_ key: QueryKey, day: DayWindow) async throws -> [MiItem] {
-        let first = key == .sleep ? day.sleepStart : day.start
-        let after = key == .sleep ? day.sleepEnd : day.end
-        return try await MiPagination.fetch { cursor in
-            try await self.page(key, from: Int(first.timeIntervalSince1970),
-                                through: Int(after.timeIntervalSince1970) - 1, cursor: cursor)
+        let bounds = day.bounds(for: key)
+        return try await fetchWindow(key, first: bounds.lowerBound, after: bounds.upperBound, calendar: day.calendar)
+    }
+
+    private func fetchWindow(_ key: QueryKey, first: Date, after: Date, calendar: Calendar) async throws -> [MiItem] {
+        let days = calendar.dateComponents([.day], from: first, to: after).day ?? 1
+        do {
+            return try await MiPagination.fetch { cursor in
+                try await self.page(key, from: Int(first.timeIntervalSince1970),
+                                    through: Int(after.timeIntervalSince1970) - 1, cursor: cursor)
+            }
+        } catch MiAPIError.paginationLimit where days > 1 {
+            guard let middle = calendar.date(byAdding: .day, value: days / 2, to: first) else {
+                throw MiAPIError.invalidDate
+            }
+            let earlier = try await fetchWindow(key, first: first, after: middle, calendar: calendar)
+            let later = try await fetchWindow(key, first: middle, after: after, calendar: calendar)
+            return earlier + later
         }
     }
 

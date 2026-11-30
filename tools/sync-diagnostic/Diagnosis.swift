@@ -56,6 +56,15 @@ struct DayWindow {
     let end: Date  // exclusive
     let sleepStart: Date
     let sleepEnd: Date  // exclusive; up to the following calendar day
+    let timeZone: TimeZone
+
+    var calendar: Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        return calendar
+    }
+
+    var dayCount: Int { calendar.dateComponents([.day], from: start, to: end).day! }
 
     static func formatter(_ region: MiRegion) -> DateFormatter {
         let f = DateFormatter()
@@ -67,23 +76,30 @@ struct DayWindow {
         return f
     }
 
-    init(date text: String, region: MiRegion, now: Date = Date()) throws {
+    init(date text: String, region: MiRegion, now: Date = Date(), startDate: String? = nil) throws {
         let f = Self.formatter(region)
         var cal = Calendar(identifier: .gregorian)
         cal.timeZone = region.timeZone
+        let firstText = startDate ?? text
         guard let day = f.date(from: text), f.string(from: day) == text, day <= now,
+              let first = f.date(from: firstText), f.string(from: first) == firstText, first <= day,
               let end = cal.date(byAdding: .day, value: 1, to: day),
-              let previous = cal.date(byAdding: .day, value: -1, to: day),
+              let previous = cal.date(byAdding: .day, value: -1, to: first),
               let following = cal.date(byAdding: .day, value: 1, to: end),
               let tomorrow = cal.date(byAdding: .day, value: 1, to: cal.startOfDay(for: now))
         else { throw MiAPIError.invalidDate }
-        self.start = day
+        self.start = first
         self.end = end
-        self.sleepStart = previous
-        self.sleepEnd = min(following, tomorrow)
+        self.sleepStart = startDate == nil ? previous : first
+        self.sleepEnd = startDate == nil ? min(following, tomorrow) : end
+        self.timeZone = region.timeZone
     }
 
     func contains(_ value: Date) -> Bool { value >= start && value < end }
+
+    func bounds(for key: QueryKey) -> Range<Date> {
+        key == .sleep ? sleepStart..<sleepEnd : start..<end
+    }
 }
 
 enum QueryKey: String, CaseIterable {
@@ -93,7 +109,42 @@ enum QueryKey: String, CaseIterable {
     }
 }
 
+struct WindowComparison {
+    let wideInWindow: Int
+    let wideWithoutTime: Int
+    let narrowInWindow: Int
+    let narrowTotal: Int
+
+    init(wide: [MiItem], narrow: [MiItem], window: Range<Date>) {
+        func inWindow(_ rows: [MiItem]) -> Int {
+            rows.filter { item in
+                guard let seconds = Self.timestamp(item) else { return false }
+                return window.contains(Date(timeIntervalSince1970: Double(seconds)))
+            }.count
+        }
+        wideInWindow = inWindow(wide)
+        wideWithoutTime = wide.filter { Self.timestamp($0) == nil }.count
+        narrowInWindow = inWindow(narrow)
+        narrowTotal = narrow.count
+    }
+
+    private static func timestamp(_ item: MiItem) -> Int? {
+        guard let time = item.time, time > 0, time < 100_000_000_000 else { return nil }
+        return time
+    }
+
+    var line: String {
+        "短范围对照 · 按云端条目时间筛选：长范围内 \(wideInWindow)，短范围内 \(narrowInWindow)，短范围实际返回 \(narrowTotal)，长范围无法按时间归类 \(wideWithoutTime)"
+    }
+}
+
 enum ServiceURL {
+    static func loginNavigationAllowed(_ url: URL?) -> Bool {
+        guard let url else { return false }
+        if ["about:blank", "about:srcdoc"].contains(url.absoluteString) { return true }
+        return trusted(url)
+    }
+
     static func trusted(_ url: URL?) -> Bool {
         guard let url, url.scheme?.lowercased() == "https", url.user == nil, url.password == nil,
               url.port == nil || url.port == 443, let host = url.host?.lowercased()
@@ -159,9 +210,14 @@ struct SleepReport {
     var stageIDRevisions = 0, unsupportedStates = 0, suspectUnits = 0
     var nonObjectValues = 0, asleepStartingOnDay = 0, asleepStartingEarlier = 0, awakeOnly = 0
     var expected = [String: Date]()
+    let requestedDays: Int
+    private(set) var wakeDays = Set<Date>()
+    private(set) var stagedWakeDays = Set<Date>()
 
     init(_ items: [MiItem], day: DayWindow) {
         rows = items.count
+        requestedDays = day.dayCount
+        let calendar = day.calendar
         var previous = [String: Date]()
         for item in items {
             let object = item.valueData.flatMap(MiJSON.object)
@@ -174,7 +230,12 @@ struct SleepReport {
             guard s.endAt > s.startAt else { badIntervals += 1; continue }
             guard (s.startAt < day.end && s.endAt > day.start) || day.contains(s.endAt) else { otherDays += 1; continue }
             target += 1
-            if day.contains(s.endAt) { wakeDay += 1 }
+            let endsInWindow = day.contains(s.endAt)
+            let wakeDate = calendar.startOfDay(for: s.endAt)
+            if endsInWindow {
+                wakeDay += 1
+                wakeDays.insert(wakeDate)
+            }
             if s.startAt < day.start && s.endAt > day.start { crossMidnight += 1 }
             if let list = payload["items"] as? [Any] {
                 rawStages += list.count
@@ -186,6 +247,7 @@ struct SleepReport {
             parsedStages += s.segments.count
             shortStages += s.segments.filter { $0.minutes == 0 }.count
             let stages = TypeMapper.sleepSamples(s).filter { $0.value != .inBed }
+            if endsInWindow && !stages.isEmpty { stagedWakeDays.insert(wakeDate) }
             if stages.isEmpty { onlyInBed += 1 }
             else if stages.allSatisfy({ $0.value == .awake }) { awakeOnly += 1 }
             mappedStages += stages.count
@@ -213,9 +275,10 @@ struct SleepReport {
         }
         if onlyInBed == target { return "目标会话全部只映射出卧床，HealthMi 无法据此计算睡着时长。" }
         if awakeOnly + onlyInBed == target { return "目标会话只映射出卧床或清醒，没有可累计的睡着分期。" }
-        if shortStages > 0 || parsedStages < rawStages || onlyInBed > 0 {
+        if shortStages > 0 || parsedStages < rawStages {
             return "已定位到写入前的损失，请看下面原始、解析、映射三列及仅卧床会话数。"
         }
+        if onlyInBed > 0 { return "部分会话仅映射出卧床，请核对云端分期条目和小米 App 的同日起床记录。" }
         if asleepStartingEarlier > 0 && asleepStartingOnDay == 0 {
             return "已映射出睡着分期，但这些分期都在其他日期开始。HealthMi 每日趋势按分期开始日期统计。"
         }
@@ -226,6 +289,7 @@ struct SleepReport {
         "定位：" + finding,
         "含相邻日的云端记录 \(rows)，value 不是可解析对象 \(nonObjectValues)，未解析为会话 \(unparsed)，无效起止 \(badIntervals)，仅相邻日 \(otherDays)，疑似时间单位异常 \(suspectUnits)",
         "目标日相关会话 \(target)，目标日起床 \(wakeDay)，跨入目标日 \(crossMidnight)，仅映射出卧床 \(onlyInBed)",
+        "按起床日覆盖：\(requestedDays) 天中，有睡眠记录 \(wakeDays.count) 天，有可映射分期 \(stagedWakeDays.count) 天",
         "目标会话缺少 items \(missingList)，items 格式异常 \(wrongList)，未识别的分期编码 \(unsupportedStates)",
         "目标分期条目 \(rawStages) → 解析 \(parsedStages) → 映射 \(mappedStages) → 本批唯一 \(uniqueStages)，因不足半分钟过滤 \(shortStages)，同 ID 结束时间有变化 \(stageIDRevisions)",
         "仅有清醒分期的目标会话 \(awakeOnly)，去重后睡着分期按开始日归属：起床当日起始 \(asleepStartingOnDay)，更早日期起始 \(asleepStartingEarlier)"

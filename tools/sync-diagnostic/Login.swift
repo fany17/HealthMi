@@ -3,143 +3,177 @@ import WebKit
 
 @MainActor
 final class LoginWindow: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowDelegate {
-    private static let page = URL(string: "https://account.xiaomi.com/pass/serviceLogin?sid=miothealth")!
-    private static let exchange = URL(string: "https://account.xiaomi.com/pass/serviceLogin?_json=true&sid=miothealth")!
     private let page: WKWebView
-    private let exchange: WKWebView
     private let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 760, height: 640),
                                   styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
-    private let status = NSTextField(labelWithString: "请在小米官方页面登录，可在此关闭窗口取消。")
+    private let status = NSTextField(wrappingLabelWithString: "请在小米官方页面登录，完成后将自动连接运动健康服务。")
     private let button = NSButton(title: "我已登录，开始只读检查", target: nil, action: nil)
-    private var continuation: CheckedContinuation<HealthGrant, Error>?
+    private var continuation: CheckedContinuation<ReadOnlyCloud, Error>?
+    private var cookieTimer: Timer?
+    private var connectionTask: Task<Void, Never>?
     private var checking = false
+    private var attemptedAutomatically = false
+    private var region: MiRegion = .cn
 
     override init() {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
         page = WKWebView(frame: .zero, configuration: config)
-        exchange = WKWebView(frame: .zero, configuration: config)
         super.init()
         page.navigationDelegate = self
         page.uiDelegate = self
-        exchange.navigationDelegate = self
         window.delegate = self
         window.isReleasedWhenClosed = false
         window.title = "HealthMi · 小米官方登录"
         button.target = self
         button.action = #selector(check)
         let row = NSStackView(views: [status, button])
-        row.orientation = .horizontal
-        row.distribution = .gravityAreas
+        row.orientation = .vertical
+        row.alignment = .leading
+        row.spacing = 8
         let root = NSView()
         root.addSubview(page)
         root.addSubview(row)
-        for v in [page as NSView, row as NSView] { v.translatesAutoresizingMaskIntoConstraints = false }
+        for view in [page as NSView, row as NSView] { view.translatesAutoresizingMaskIntoConstraints = false }
         NSLayoutConstraint.activate([
             row.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 12),
             row.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -12),
             row.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -8),
-            page.leadingAnchor.constraint(equalTo: root.leadingAnchor), page.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-            page.topAnchor.constraint(equalTo: root.topAnchor), page.bottomAnchor.constraint(equalTo: row.topAnchor, constant: -8)
+            status.widthAnchor.constraint(equalTo: row.widthAnchor),
+            page.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            page.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            page.topAnchor.constraint(equalTo: root.topAnchor),
+            page.bottomAnchor.constraint(equalTo: row.topAnchor, constant: -8)
         ])
         window.contentView = root
     }
 
-    func authorize() async throws -> HealthGrant {
-        try await withCheckedThrowingContinuation { result in
+    func authorize(region: MiRegion) async throws -> ReadOnlyCloud {
+        self.region = region
+        return try await withCheckedThrowingContinuation { result in
             continuation = result
             window.center()
             window.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
-            page.load(URLRequest(url: Self.page))
+            let timer = Timer(timeInterval: 0.6, repeats: true) { [weak self] _ in
+                Task { @MainActor [weak self] in self?.inspectLogin(automatic: true) }
+            }
+            cookieTimer = timer
+            RunLoop.main.add(timer, forMode: .common)
+            page.load(URLRequest(url: MiWebLogin.loginURL))
         }
     }
 
     @objc private func check() {
-        guard continuation != nil, !checking else { return }
+        inspectLogin(automatic: false)
+    }
+
+    private func inspectLogin(automatic: Bool) {
+        guard continuation != nil, !checking, !(automatic && attemptedAutomatically) else { return }
         checking = true
-        button.isEnabled = false
-        status.stringValue = "正在申请本次运动健康服务会话…"
-        exchange.load(URLRequest(url: Self.exchange, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20))
+        page.configuration.websiteDataStore.httpCookieStore.getAllCookies { [weak self] cookies in
+            Task { @MainActor [weak self] in
+                guard let self, self.continuation != nil else { return }
+                guard ReadOnlyCloud.loginCredentials(from: cookies) != nil else {
+                    self.checking = false
+                    if !automatic { self.report(LoginExchangeError.missingCookies.label) }
+                    return
+                }
+                self.attemptedAutomatically = true
+                self.button.isEnabled = false
+                self.connectionTask = Task { await self.connect(cookies: cookies) }
+            }
+        }
+    }
+
+    private func connect(cookies: [HTTPCookie]) async {
+        var phase = "运动健康登录验证"
+        do {
+            report("已检测到网页登录，正在验证运动健康服务…")
+            let grant = try await ReadOnlyCloud.login(cookies: cookies)
+            try Task.checkCancellation()
+            phase = "运动健康服务连接"
+            report("登录验证通过，正在建立运动健康服务会话…")
+            let cloud = try await ReadOnlyCloud.connect(grant, region: region)
+            if Task.isCancelled || continuation == nil {
+                await cloud.close()
+                return
+            }
+            report("运动健康服务连接成功，开始只读查询。")
+            connectionTask = nil
+            finish(.success(cloud))
+        } catch {
+            guard continuation != nil else { return }
+            let reason: String
+            if let loginError = error as? LoginExchangeError { reason = loginError.label }
+            else if let apiError = error as? MiAPIError { reason = apiError.label }
+            else if let networkError = error as? URLError { reason = "网络错误（\(networkError.code.rawValue)）" }
+            else { reason = "请求未完成" }
+            report("\(phase)失败，\(reason)")
+            checking = false
+            button.isEnabled = true
+            connectionTask = nil
+        }
+    }
+
+    private func report(_ message: String) {
+        status.stringValue = message
+        print("登录检查 · " + message)
+        fflush(stdout)
     }
 
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-        let request = navigationAction.request
-        guard ServiceURL.trusted(request.url) else { decisionHandler(.cancel); return }
+        guard ServiceURL.loginNavigationAllowed(navigationAction.request.url) else {
+            let destination = navigationAction.request.url?.host ?? navigationAction.request.url?.scheme ?? "未知"
+            report("登录页面跳转被拦截，目标为 \(destination)。")
+            decisionHandler(.cancel)
+            return
+        }
         decisionHandler(.allow)
     }
 
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                  for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
-        if webView === page, navigationAction.targetFrame == nil, ServiceURL.trusted(navigationAction.request.url) {
+        if navigationAction.targetFrame == nil, ServiceURL.loginNavigationAllowed(navigationAction.request.url) {
             page.load(navigationAction.request)
         }
         return nil
     }
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
-        if webView === page, let host = webView.url?.host { window.title = "小米登录 · " + host }
+        if let host = webView.url?.host { window.title = "小米登录 · " + host }
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        if webView === page {
-            if let url = page.url, ServiceURL.trusted(url), url.host?.hasSuffix(".mi.com") == true { check() }
-            return
-        }
-        guard checking, let url = webView.url, ServiceURL.trusted(url),
-              url.host == "account.xiaomi.com", url.path == Self.exchange.path,
-              let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems,
-              query.contains(where: { $0.name == "sid" && $0.value == "miothealth" }),
-              query.contains(where: { $0.name == "_json" && $0.value == "true" })
-        else { retry(); return }
-        // Read ONLY the service bootstrap JSON in a separate same-store view.
-        // Never run JavaScript on the interactive page or return passToken/userId.
-        exchange.evaluateJavaScript(Self.grantScript) { [weak self] result, _ in
-            guard let self, self.continuation != nil else { return }
-            guard let fields = result as? [String], fields.count == 2,
-                  let secret = Data(base64Encoded: fields[0]), !secret.isEmpty,
-                  let url = URL(string: fields[1]) else { self.retry(); return }
-            guard ServiceURL.trusted(url) else { self.finish(.failure(MiAPIError.untrustedDestination)); return }
-            self.finish(.success(HealthGrant(secret: secret, callback: url)))
-        }
-    }
-
-    static let grantScript = """
-        (() => {
-          if (location.origin !== 'https://account.xiaomi.com' || location.pathname !== '/pass/serviceLogin') return null;
-          const text = document.body.innerText.trim();
-          const prefix = '&&&START&&&';
-          if (!text.startsWith(prefix)) return null;
-          const data = JSON.parse(text.slice(prefix.length));
-          if ((data.code && Number(data.code) !== 0) || typeof data.ssecurity !== 'string' || typeof data.location !== 'string') return null;
-          return [data.ssecurity, data.location];
-        })()
-        """
-
-    private func retry() {
-        guard continuation != nil else { return }
-        checking = false
-        button.isEnabled = true
-        status.stringValue = "尚未获得服务会话。请完成登录或验证后，再点右侧按钮。"
+        inspectLogin(automatic: true)
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
         if (error as NSError).code == NSURLErrorCancelled { return }
-        if webView === exchange { retry() }
-        else { status.stringValue = "小米页面加载失败。请检查网络后关闭并重试。" }
+        report("登录页面加载失败（错误码 \((error as NSError).code)），可在当前窗口重试检查。")
     }
+
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
         self.webView(webView, didFailProvisionalNavigation: navigation, withError: error)
     }
-    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { finish(.failure(MiAPIError.network)) }
-    func windowWillClose(_ notification: Notification) { finish(.failure(MiAPIError.cancelled)) }
 
-    private func finish(_ result: Result<HealthGrant, Error>) {
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        finish(.failure(MiAPIError.network))
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        finish(.failure(MiAPIError.cancelled))
+    }
+
+    private func finish(_ result: Result<ReadOnlyCloud, Error>) {
         guard let waiting = continuation else { return }
         continuation = nil
+        cookieTimer?.invalidate()
+        cookieTimer = nil
+        connectionTask?.cancel()
+        connectionTask = nil
         page.stopLoading()
-        exchange.stopLoading()
         window.orderOut(nil)
         waiting.resume(with: result)
     }

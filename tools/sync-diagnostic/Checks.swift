@@ -18,6 +18,13 @@ enum Checks {
         try verify(today.sleepEnd == day.end, "目标为今天时不查询下一个日历日")
         try verify((try? DayWindow(date: "2025-02-30", region: .cn, now: now)) == nil &&
                    (try? DayWindow(date: "2030-01-01", region: .cn, now: now)) == nil, "无效日期和未来日期")
+        let month = try DayWindow(date: "2026-11-30", region: .cn,
+                                  now: Date(timeIntervalSince1970: 1_796_040_000), startDate: "2026-11-01")
+        try verify(month.end.timeIntervalSince(month.start) == 30 * 86400 &&
+                   month.sleepStart == month.start && month.sleepEnd == month.end &&
+                   (try? DayWindow(date: "2026-11-30", region: .cn,
+                                   now: Date(timeIntervalSince1970: 1_796_040_000), startDate: "2026-12-01")) == nil,
+                   "30 天范围包含首尾两天，心率与睡眠使用相同日期边界")
         let t = Int(day.start.timeIntervalSince1970)
         func raw(_ value: [String: Any], at: Int = 0) -> MiItem {
             Wire.makeItem(["sid": "fixture-not-an-account", "time": at, "value": value])
@@ -77,6 +84,12 @@ enum Checks {
         try verify(ServiceURL.trusted(URL(string: "https://account.xiaomi.com/a")) &&
                    !["http://account.xiaomi.com", "https://xiaomi.com.invalid", "https://user@mi.com", "https://mi.com:444"]
                     .contains { ServiceURL.trusted(URL(string: $0)) }, "HTTPS、域名边界和重定向目的地限制")
+        try verify(["about:blank", "about:srcdoc", "https://account.xiaomi.com/pass/serviceLogin"]
+                    .allSatisfy { ServiceURL.loginNavigationAllowed(URL(string: $0)) } &&
+                   ["about:config", "file:///tmp/private", "https://outside.invalid", "http://account.xiaomi.com"]
+                    .allSatisfy { !ServiceURL.loginNavigationAllowed(URL(string: $0)) } &&
+                   !ServiceURL.trusted(URL(string: "about:blank")),
+                   "小米登录内部空白页面可加载，服务凭据仍仅发送至小米 HTTPS 接口")
         let id = pulse.expected.keys.sorted().first!
         let fixture = """
         <HealthData>

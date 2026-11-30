@@ -29,6 +29,8 @@ jobs:
         run: |
           set -o pipefail
           build/HealthMi-Diagnostic/HealthMiDiagnostic --self-test | tee build/HealthMi-Diagnostic/self-test.txt
+          python3 tools/sync-diagnostic/build.py --iphone-pull-test build/HealthMiAppPullCheck
+          build/HealthMiAppPullCheck | tee build/HealthMi-Diagnostic/iphone-pull-test.txt
       - name: Package the runnable script
         run: |
           cp tools/sync-diagnostic/run.command tools/sync-diagnostic/README.md build/HealthMi-Diagnostic/
