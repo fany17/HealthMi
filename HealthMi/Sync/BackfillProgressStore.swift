@@ -10,7 +10,7 @@ final class BackfillProgressStore {
         var end: Date
     }
     private struct Document: Codable {
-        var version = 3
+        var version = 4
         var scopes: [String: [String: [Interval]]] = [:]
     }
     enum StoreError: LocalizedError {
@@ -35,7 +35,7 @@ final class BackfillProgressStore {
         if FileManager.default.fileExists(atPath: url.path) {
             do {
                 document = try JSONDecoder().decode(Document.self, from: Data(contentsOf: url))
-                guard (1...3).contains(document.version),
+                guard (1...4).contains(document.version),
                       document.scopes.values.allSatisfy({ types in
                           types.values.allSatisfy { $0.allSatisfy { $0.start <= $0.end } }
                       }) else { throw StoreError.unreadable }
@@ -44,11 +44,12 @@ final class BackfillProgressStore {
                 // no sample, incremental cursor or account credential is touched.
                 if document.version == 1 {
                     document = Document()
-                } else if document.version == 2 {
-                    // Old sleep checkpoints covered cloud row dates, not wake days.
-                    let sleepKeys = Set([SyncDataType.sleep, .hrv, .respiratoryRate].map(\.rawValue))
+                } else if document.version < 4 {
+                    // V2 used row dates. V3 could mark an independent same-key sleep as complete.
+                    let types: [SyncDataType] = document.version == 2 ? [.sleep, .hrv, .respiratoryRate] : [.sleep]
+                    let sleepKeys = Set(types.map(\.rawValue))
                     document.scopes = document.scopes.mapValues { $0.filter { !sleepKeys.contains($0.key) } }
-                    document.version = 3
+                    document.version = 4
                 }
             } catch { throw StoreError.unreadable }
         } else {

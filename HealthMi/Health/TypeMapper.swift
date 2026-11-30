@@ -148,7 +148,7 @@ enum TypeMapper {
         var samples: [HKCategorySample] = []
         samples.append(category(
             .inBed, start: base, end: end,
-            uuid: "mi_fitness_sleep_\(session.sleepId)_inBed"
+            uuid: "mi_fitness_sleep_\(session.sleepId)_inBed_\(Int(base.timeIntervalSince1970))"
         ))
         for segment in session.segments where segment.endAt > segment.startAt {
             samples.append(category(

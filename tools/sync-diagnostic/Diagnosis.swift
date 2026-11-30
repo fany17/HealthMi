@@ -188,6 +188,7 @@ struct SleepReport {
     var mappedStages = 0, uniqueStages = 0, onlyInBed = 0, crossMidnight = 0
     var stageIDRevisions = 0, unsupportedStates = 0, suspectUnits = 0
     var nonObjectValues = 0, asleepStartingOnDay = 0, asleepStartingEarlier = 0, awakeOnly = 0
+    var mergedWakeSessions = 0, collidingKeys = 0, mappedBeds = 0, mappedAwake = 0
     var expected = [String: Date]()
     let requestedDays: Int
     private(set) var wakeDays = Set<Date>()
@@ -208,8 +209,8 @@ struct SleepReport {
                 suspectUnits += 1
             }
             guard s.endAt > s.startAt else { badIntervals += 1; continue }
-            guard (s.startAt < day.end && s.endAt > day.start) || day.contains(s.endAt) else { otherDays += 1; continue }
             sessions.append(s)
+            guard day.contains(s.endAt) else { otherDays += 1; continue }
             target += 1
             let endsInWindow = day.contains(s.endAt)
             let wakeDate = calendar.startOfDay(for: s.endAt)
@@ -228,25 +229,32 @@ struct SleepReport {
             parsedStages += s.segments.count
             shortStages += s.segments.filter { $0.minutes == 0 }.count
             let stages = TypeMapper.sleepSamples(s).filter { $0.value != .inBed }
-            if endsInWindow && !stages.isEmpty { stagedWakeDays.insert(wakeDate) }
             if stages.isEmpty { onlyInBed += 1 }
             else if stages.allSatisfy({ $0.value == .awake }) { awakeOnly += 1 }
-            mappedStages += stages.count
             for sample in stages {
                 if let old = previous[sample.id] {
                     if old != sample.end { stageIDRevisions += 1 }
                 } else {
                     previous[sample.id] = sample.end
-                    if sample.value != .awake {
-                        if day.contains(sample.start) { asleepStartingOnDay += 1 }
-                        if sample.start < day.start { asleepStartingEarlier += 1 }
-                    }
                 }
             }
         }
-        for session in MiSleepSession.reconciled(sessions) {
-            for sample in TypeMapper.sleepSamples(session) where sample.value != .inBed {
-                if expected[sample.id] == nil { expected[sample.id] = sample.end }
+        let wakeWindow = day.start...day.end.addingTimeInterval(-1)
+        let merged = MiSleepSession.waking(sessions, in: wakeWindow)
+        mergedWakeSessions = merged.count
+        collidingKeys = Dictionary(grouping: sessions, by: \.sleepId).values.filter {
+            SleepSampleID.overlappingGroups($0, start: \.startAt, end: \.endAt).count > 1
+        }.count
+        for session in merged {
+            for sample in TypeMapper.sleepSamples(session) {
+                if sample.value == .inBed { mappedBeds += 1; continue }
+                mappedStages += 1
+                stagedWakeDays.insert(calendar.startOfDay(for: session.endAt))
+                if expected.updateValue(sample.end, forKey: sample.id) == nil {
+                    if sample.value == .awake { mappedAwake += 1 }
+                    else if day.contains(sample.start) { asleepStartingOnDay += 1 }
+                    else if sample.start < day.start { asleepStartingEarlier += 1 }
+                }
             }
         }
         uniqueStages = expected.count
@@ -260,7 +268,7 @@ struct SleepReport {
         }
         if onlyInBed == target { return "目标会话全部只映射出卧床，HealthMi 无法据此计算睡着时长。" }
         if awakeOnly + onlyInBed == target { return "目标会话只映射出卧床或清醒，没有可累计的睡着分期。" }
-        if mappedStages < parsedStages || parsedStages < rawStages {
+        if parsedStages < rawStages {
             return "已定位到写入前的损失，请看下面原始、解析、映射三列及仅卧床会话数。"
         }
         if onlyInBed > 0 { return "部分会话仅映射出卧床，请核对云端分期条目和小米 App 的同日起床记录。" }
@@ -273,11 +281,11 @@ struct SleepReport {
     var lines: [String] { [
         "定位：" + finding,
         "含相邻日的云端记录 \(rows)，value 不是可解析对象 \(nonObjectValues)，未解析为会话 \(unparsed)，无效起止 \(badIntervals)，仅相邻日 \(otherDays)，疑似时间单位异常 \(suspectUnits)",
-        "目标日相关会话 \(target)，目标日起床 \(wakeDay)，跨入目标日 \(crossMidnight)，仅映射出卧床 \(onlyInBed)",
+        "目标日起床的原始会话 \(wakeDay)，合并后 \(mergedWakeSessions)，全批同键不相交组 \(collidingKeys)，跨入目标日 \(crossMidnight)，原始仅卧床 \(onlyInBed)",
         "按起床日覆盖：\(requestedDays) 天中，有睡眠记录 \(wakeDays.count) 天，有可映射分期 \(stagedWakeDays.count) 天",
         "目标会话缺少 items \(missingList)，items 格式异常 \(wrongList)，未识别的分期编码 \(unsupportedStates)",
         "目标分期条目 \(rawStages) → 解析 \(parsedStages) → 映射 \(mappedStages) → 本批唯一 \(uniqueStages)，其中不足半分钟的有效片段 \(shortStages)，同 ID 结束时间有变化 \(stageIDRevisions)",
-        "仅有清醒分期的目标会话 \(awakeOnly)，去重后睡着分期按开始日归属：起床当日起始 \(asleepStartingOnDay)，更早日期起始 \(asleepStartingEarlier)"
+        "当前写入前：卧床 \(mappedBeds)，清醒 \(mappedAwake)，睡着分期 \(uniqueStages - mappedAwake)。按开始日归属：起床当日起始 \(asleepStartingOnDay)，更早日期起始 \(asleepStartingEarlier)"
     ] }
 }
 

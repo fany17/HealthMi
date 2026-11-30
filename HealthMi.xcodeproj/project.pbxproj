@@ -22,6 +22,7 @@
 		55B73A839E41DE6C16DFAA35 /* AppLog.swift in Sources */ = {isa = PBXBuildFile; fileRef = 39C0AAB8A8E69A2D9066312A /* AppLog.swift */; };
 		73C9763657E92E9ED4E417A7 /* RootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 028389EDD4D2D68BA73947B0 /* RootView.swift */; };
 		75A51F22447D3E7A04D76324 /* DashboardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8507D81902145FAE6F078136 /* DashboardView.swift */; };
+		3BC3B636CD8997537E9AFBB8 /* SleepDialView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6377F61013863A0BDAD2A609 /* SleepDialView.swift */; };
 		8CA8D47BDDF2A41DF6A631BC /* TypeMapperTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E9E40673AC22486334376C0C /* TypeMapperTests.swift */; };
 		8FEE0DFD3AA172522DCC4CBE /* HealthKitManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 87623416CD8EFC1BDBD2DF0F /* HealthKitManager.swift */; };
 		961972462B2822830BF4E174 /* NotificationManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 600AB680690567A717BABBAD /* NotificationManager.swift */; };
@@ -37,6 +38,7 @@
 		C5B2047B22E68C1FADBC9FBB /* DayDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 357201E03D37C07CC38F9D40 /* DayDetailView.swift */; };
 		C8137233A321FE206E40F028 /* CredentialStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4C344C2C58F98273F298F132 /* CredentialStore.swift */; };
 		CE0CB69C3C5B2FE8B0E651D3 /* HealthKitReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0E091439949F9C42F4F332 /* HealthKitReader.swift */; };
+		9B11C397D97F4CE139D55E2F /* SleepDay.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1C77CA95D0C8758710CC49BB /* SleepDay.swift */; };
 		CF69B23220F444C6EE7A062B /* WebKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 9A116F75EE76107D338E60C0 /* WebKit.framework */; };
 		D6943590AD988A299FB694B2 /* MiParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE1F12733B158A3063A13166 /* MiParser.swift */; };
 		D8DF600E483FE99D5BB9EA63 /* MigrationPlan.swift in Sources */ = {isa = PBXBuildFile; fileRef = DEA2A833A9B953A9D0AE4F1C /* MigrationPlan.swift */; };
@@ -92,6 +94,7 @@
 		713BFAFD2196EB4BC70D288D /* HealthWriter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HealthWriter.swift; sourceTree = "<group>"; };
 		76B2D77AD6CC548500DB6E71 /* MiWebLoginTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MiWebLoginTests.swift; sourceTree = "<group>"; };
 		8507D81902145FAE6F078136 /* DashboardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DashboardView.swift; sourceTree = "<group>"; };
+		6377F61013863A0BDAD2A609 /* SleepDialView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SleepDialView.swift; sourceTree = "<group>"; };
 		87623416CD8EFC1BDBD2DF0F /* HealthKitManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HealthKitManager.swift; sourceTree = "<group>"; };
 		93422A7058088DE46CF0F1E3 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		958D958B50ADE261F3509087 /* BackgroundSync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackgroundSync.swift; sourceTree = "<group>"; };
@@ -102,6 +105,7 @@
 		A2192DFD76FD022C491DCAE0 /* SyncStateStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SyncStateStore.swift; sourceTree = "<group>"; };
 		A8E5A617ADC0F1D321F07B42 /* StressStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StressStore.swift; sourceTree = "<group>"; };
 		AB0E091439949F9C42F4F332 /* HealthKitReader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HealthKitReader.swift; sourceTree = "<group>"; };
+		1C77CA95D0C8758710CC49BB /* SleepDay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SleepDay.swift; sourceTree = "<group>"; };
 		AE1F12733B158A3063A13166 /* MiParser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MiParser.swift; sourceTree = "<group>"; };
 		BA7904AA83ABA2A588A43824 /* MiWebLogin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MiWebLogin.swift; sourceTree = "<group>"; };
 		C0292E261C0563908DCEF274 /* HealthMi.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = HealthMi.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -209,6 +213,7 @@
 				3BF488E7F903066AD79D78D8 /* AppModel.swift */,
 				4C344C2C58F98273F298F132 /* CredentialStore.swift */,
 				8507D81902145FAE6F078136 /* DashboardView.swift */,
+				6377F61013863A0BDAD2A609 /* SleepDialView.swift */,
 				36BD4E363B360409586F110F /* DataExporter.swift */,
 				357201E03D37C07CC38F9D40 /* DayDetailView.swift */,
 				9CFF6B2A1AD8794DD71E6A5B /* HealthMiApp.swift */,
@@ -270,6 +275,7 @@
 			children = (
 				87623416CD8EFC1BDBD2DF0F /* HealthKitManager.swift */,
 				AB0E091439949F9C42F4F332 /* HealthKitReader.swift */,
+				1C77CA95D0C8758710CC49BB /* SleepDay.swift */,
 				713BFAFD2196EB4BC70D288D /* HealthWriter.swift */,
 				6E3657643C7BE5199C6B9A50 /* TypeMapper.swift */,
 			);
@@ -398,10 +404,12 @@
 				30E3C6360E48DE069365E232 /* BackgroundSync.swift in Sources */,
 				C8137233A321FE206E40F028 /* CredentialStore.swift in Sources */,
 				75A51F22447D3E7A04D76324 /* DashboardView.swift in Sources */,
+				3BC3B636CD8997537E9AFBB8 /* SleepDialView.swift in Sources */,
 				3B5C38396C47D2B794AB7ECD /* DataExporter.swift in Sources */,
 				C5B2047B22E68C1FADBC9FBB /* DayDetailView.swift in Sources */,
 				8FEE0DFD3AA172522DCC4CBE /* HealthKitManager.swift in Sources */,
 				CE0CB69C3C5B2FE8B0E651D3 /* HealthKitReader.swift in Sources */,
+				9B11C397D97F4CE139D55E2F /* SleepDay.swift in Sources */,
 				E34BAC788F2E58F70D28C1C1 /* HealthMiApp.swift in Sources */,
 				49FA8E6B4EC02E7FDA9FC4A2 /* HealthWriter.swift in Sources */,
 				469496648125A41CF5F603C7 /* MiAPIClient.swift in Sources */,
@@ -511,7 +519,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 5;
+				CURRENT_PROJECT_VERSION = 6;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -525,7 +533,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				MARKETING_VERSION = 1.3.2;
+				MARKETING_VERSION = 1.3.3;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -573,7 +581,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 5;
+				CURRENT_PROJECT_VERSION = 6;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
@@ -592,7 +600,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				MARKETING_VERSION = 1.3.2;
+				MARKETING_VERSION = 1.3.3;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;

@@ -38,6 +38,22 @@ enum Checks {
             ["start_time": t + 329, "end_time": t + 359, "state": 5],
             ["start_time": t + 400, "end_time": t + 390, "state": 3]]
         let sleep = SleepReport([session(stages)], day: day)
+        func episode(_ a: Int, _ b: Int, state: Int) -> MiItem {
+            raw(["bedtime": t + a, "wake_up_time": t + b, "items": [
+                ["start_time": t + a, "end_time": t + b, "state": state]]], at: t)
+        }
+        let prior = episode(-32400, -3600, state: 2)
+        let night = episode(-900, 1800, state: 4)
+        let nap = episode(43200, 45000, state: 3)
+        for rows in [[prior, night], [night, prior], [night, prior, night]] {
+            let report = SleepReport(rows, day: day)
+            try verify(report.mappedBeds == 1 && report.uniqueStages == 1 && report.collidingKeys == 1,
+                       "同键跨起床日的独立会话仍映射目标卧床和分期")
+        }
+        let two = MiSleepSession.waking(MiParser.sleepSessions([night, nap, night]), in: day.start...day.end.addingTimeInterval(-1))
+        let mapped = two.flatMap(TypeMapper.sleepSamples)
+        try verify(two.count == 2 && Set(mapped.map(\.id)).count == 4 && SleepReport([night, nap], day: day).uniqueStages == 2,
+                   "同日午睡和夜睡各有独立卧床及分期标识")
         try verify(sleep.rawStages == 4 && sleep.parsedStages == 3 && sleep.shortStages == 1 &&
                    sleep.mappedStages == 3 && sleep.uniqueStages == 3, "真实解析和映射区分非法片段、29 秒和 30 秒")
         try verify(sleep.crossMidnight == 1 && sleep.wakeDay == 1 && sleep.asleepStartingEarlier == 1 &&

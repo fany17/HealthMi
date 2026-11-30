@@ -47,6 +47,7 @@ struct DashboardView: View {
         @Bindable var model = model
         NavigationStack {
             List {
+                SleepDialView(timeZone: region.timeZone, refresh: model.lastRunMetric?.startedAt)
                 Section("账号") {
                     LabeledContent("小米账号", value: model.accountID)
                     LabeledContent("连接状态", value: model.connected ? "已连接" : "未连接")
@@ -231,6 +232,8 @@ struct DashboardView: View {
                     }
                 } header: {
                     Text("趋势（最近 7 天）")
+                } footer: {
+                    Text("HealthMi 睡眠按起床日统计，其他来源没有会话标识的时段按自然日拆分。")
                 }
 
                 // ---------- 同步类别 ----------

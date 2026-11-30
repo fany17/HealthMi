@@ -148,13 +148,27 @@ actor HealthWriter {
         -> (write: [HKSample], remove: [HKSample]) {
         var write: [HKSample] = []
         var remove: [HKSample] = []
-        let byID = Dictionary(grouping: existing, by: identity)
         let oldSessions = Dictionary(grouping: existing, by: { SleepSampleID.session(identity($0)) })
         let newSessions = Dictionary(grouping: incoming, by: { SleepSampleID.session(identity($0)) })
         for (session, samples) in newSessions {
             let old = oldSessions[session] ?? []
-            let oldStages = session == nil ? [] : old.filter { !identity($0).hasSuffix("_inBed") }
-            let stages = session == nil ? [] : samples.filter { !identity($0).hasSuffix("_inBed") }
+            if session == nil {
+                plan(samples, old: old, sleep: false)
+            } else {
+                let entries = samples.map { (sample: $0, incoming: true) } + old.map { (sample: $0, incoming: false) }
+                for group in SleepSampleID.overlappingGroups(entries, start: \.sample.startDate, end: \.sample.endDate) {
+                    let incoming = group.filter(\.incoming).map(\.sample)
+                    if !incoming.isEmpty { plan(incoming, old: group.filter { !$0.incoming }.map(\.sample), sleep: true) }
+                }
+            }
+        }
+        return (write, remove)
+
+        func plan(_ samples: [HKSample], old: [HKSample], sleep: Bool) {
+            let byID = Dictionary(grouping: old, by: identity)
+            let oldBeds = sleep ? old.filter { SleepSampleID.isBed(identity($0)) } : []
+            let oldStages = sleep ? old.filter { !SleepSampleID.isBed(identity($0)) } : []
+            let stages = sleep ? samples.filter { !SleepSampleID.isBed(identity($0)) } : []
             let oldCoverage = coverage(oldStages)
             let newCoverage = coverage(stages)
             let completeRevision = !stages.isEmpty && oldCoverage.allSatisfy { span in
@@ -166,10 +180,11 @@ actor HealthWriter {
             }
             for sample in samples {
                 let id = identity(sample)
-                let matches = byID[id] ?? []
+                let bed = sleep && SleepSampleID.isBed(id)
+                let matches = bed ? oldBeds.filter { $0.startDate < sample.endDate && sample.startDate < $0.endDate } : byID[id] ?? []
                 let same = matches.first { $0.startDate == sample.startDate && $0.endDate == sample.endDate }
-                if session != nil && !completeRevision {
-                    if id.hasSuffix("_inBed") {
+                if sleep && !completeRevision {
+                    if bed {
                         // An incomplete revision cannot shorten a known session.
                         if matches.contains(where: { $0.startDate < sample.startDate || $0.endDate > sample.endDate }) { continue }
                     } else if matches.contains(where: { $0.startDate != sample.startDate || $0.endDate != sample.endDate }) ||
@@ -178,7 +193,7 @@ actor HealthWriter {
                         continue
                     }
                 }
-                let immutableDetail = session != nil || id.hasPrefix("mi_fitness_hr_") || id.hasPrefix("mi_fitness_resting_hr_")
+                let immutableDetail = sleep || id.hasPrefix("mi_fitness_hr_") || id.hasPrefix("mi_fitness_resting_hr_")
                 if let same, !refreshExisting || immutableDetail {
                     remove += matches.filter { $0.uuid != same.uuid }
                 } else {
@@ -187,7 +202,6 @@ actor HealthWriter {
                 }
             }
         }
-        return (write, remove)
     }
 
     private static func identity(_ sample: HKSample) -> String {

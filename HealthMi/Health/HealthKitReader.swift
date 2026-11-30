@@ -23,6 +23,30 @@ struct DailyTrend: Identifiable, Sendable {
 
 /// 从 HealthKit 读回摘要，让用户在 App 里直接看到已同步的数据。
 enum HealthKitReader {
+    static func sleepDay(_ date: Date, calendar: Calendar) async throws -> SleepDay {
+        let day = calendar.dateInterval(of: .day, for: date)!
+        let predicate = HKQuery.predicateForSamples(withStart: day.start, end: day.end)
+        let samples = try await query(HKCategoryType(.sleepAnalysis), predicate: predicate)
+        let readings = samples.compactMap { object -> SleepDay.Reading? in
+            guard let sample = object as? HKCategorySample, sample.endDate > sample.startDate,
+                  let value = HKCategoryValueSleepAnalysis(rawValue: sample.value) else { return nil }
+            let kind: SleepDay.Kind
+            switch value {
+            case .inBed: kind = .bed
+            case .awake: kind = .awake
+            case .asleepCore: kind = .core
+            case .asleepDeep: kind = .deep
+            case .asleepREM: kind = .rem
+            case .asleepUnspecified: kind = .unspecified
+            @unknown default: return nil
+            }
+            return SleepDay.Reading(id: sample.uuid, kind: kind,
+                                    full: DateInterval(start: sample.startDate, end: sample.endDate),
+                                    source: sample.sourceRevision.source.name)
+        }
+        return SleepDay(date: date, calendar: calendar, readings: readings)
+    }
+
     /// 最近 7 天（含今天）的摘要。
     static func summary(days: Int = 7) async -> HealthSummary {
         let end = Date()
@@ -139,14 +163,16 @@ enum HealthKitReader {
         let markers = samples.filter { $0.value == inBed && $0.endDate >= start && $0.endDate <= end && session($0) != nil }
         // The first visible morning can have entire stages before the query boundary.
         if let earliest = markers.map(\.startDate).min(), earliest < start { samples = try await read(from: earliest) }
-        var wakes: [String: Date] = [:]
+        var beds: [String: [HKCategorySample]] = [:]
         for sample in samples where sample.value == inBed {
-            if let id = session(sample) { wakes[id] = max(wakes[id] ?? .distantPast, sample.endDate) }
+            if let id = session(sample) { beds[id, default: []].append(sample) }
         }
         let asleep = Set([HKCategoryValueSleepAnalysis.asleepUnspecified.rawValue, HKCategoryValueSleepAnalysis.asleepCore.rawValue,
                           HKCategoryValueSleepAnalysis.asleepDeep.rawValue, HKCategoryValueSleepAnalysis.asleepREM.rawValue])
-        let stages = samples.filter { asleep.contains($0.value) && $0.endDate > $0.startDate }.map {
-            (DateInterval(start: $0.startDate, end: $0.endDate), session($0).flatMap { wakes[$0] })
+        let stages = samples.filter { asleep.contains($0.value) && $0.endDate > $0.startDate }.map { stage in
+            let markers = session(stage).flatMap { beds[$0] } ?? []
+            let wake = markers.filter { $0.startDate <= stage.startDate && stage.endDate <= $0.endDate }.map(\.endDate).min()
+            return (DateInterval(start: stage.startDate, end: stage.endDate), wake)
         }
         return sleepTotals(stages, start: start, end: end, calendar: .current)
     }

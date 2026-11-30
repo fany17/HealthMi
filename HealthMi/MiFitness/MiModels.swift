@@ -1,5 +1,7 @@
 import Foundation
+#if canImport(CoreFoundation)
 import CoreFoundation
+#endif
 
 // MARK: - 解析中间类型（actor 边界内安全传递）
 
@@ -61,7 +63,9 @@ struct MiSleepSession: Sendable, Identifiable, Hashable {
     /// Multiple cloud rows can describe the same session. Start with the snapshot
     /// with the most covered seconds, then fill disjoint gaps from the other rows.
     static func reconciled(_ sessions: [Self]) -> [Self] {
-        Dictionary(grouping: sessions.filter { $0.endAt > $0.startAt }, by: \.sleepId).values.map { rows in
+        Dictionary(grouping: sessions.filter { $0.endAt > $0.startAt }, by: \.sleepId).values
+            .flatMap { SleepSampleID.overlappingGroups($0, start: \.startAt, end: \.endAt) }
+            .map { rows in
             guard rows.count > 1 else { return rows[0] }
             func coverage(_ session: Self) -> TimeInterval {
                 var end = Date.distantPast
@@ -96,6 +100,10 @@ struct MiSleepSession: Sendable, Identifiable, Hashable {
         }.sorted { $0.startAt == $1.startAt ? $0.sleepId < $1.sleepId : $0.startAt < $1.startAt }
     }
 
+    static func waking(_ sessions: [Self], in window: ClosedRange<Date>) -> [Self] {
+        reconciled(sessions).filter { window.contains($0.endAt) }
+    }
+
     /// 各分期累计分钟数（与 Python `stages` 聚合一致）。
     var stageSummary: [MiSleepSegment.Stage: Int] {
         Dictionary(grouping: segments, by: \.stage).mapValues { segs in
@@ -106,12 +114,35 @@ struct MiSleepSession: Sendable, Identifiable, Hashable {
 
 /// Match the entire session ID, including sensors whose names contain underscores.
 enum SleepSampleID {
+    /// Interval endpoints are half-open. Touching beds can be separate sleeps.
+    static func overlappingGroups<T>(_ values: [T], start: KeyPath<T, Date>, end: KeyPath<T, Date>) -> [[T]] {
+        var groups: [[T]] = []
+        var latest = Date.distantPast
+        for value in values.sorted(by: { $0[keyPath: start] < $1[keyPath: start] }) {
+            if groups.isEmpty || value[keyPath: start] >= latest {
+                groups.append([value])
+                latest = value[keyPath: end]
+            } else {
+                groups[groups.count - 1].append(value)
+                latest = max(latest, value[keyPath: end])
+            }
+        }
+        return groups
+    }
+
+    static func isBed(_ id: String) -> Bool {
+        if id.hasSuffix("_inBed") { return true }
+        guard let last = id.lastIndex(of: "_"), Int(id[id.index(after: last)...]) != nil else { return false }
+        return id[..<last].hasSuffix("_inBed")
+    }
+
     static func session(_ id: String) -> String? {
         guard id.hasPrefix("mi_fitness_sleep_"), let last = id.lastIndex(of: "_") else { return nil }
         let suffix = id[id.index(after: last)...]
         if suffix == "inBed" { return String(id[..<last]) }
-        guard Int(suffix) != nil, let stage = id[..<last].lastIndex(of: "_"),
-              MiSleepSegment.Stage(rawValue: String(id[id.index(after: stage)..<last])) != nil else { return nil }
+        guard Int(suffix) != nil, let stage = id[..<last].lastIndex(of: "_") else { return nil }
+        let kind = String(id[id.index(after: stage)..<last])
+        guard kind == "inBed" || MiSleepSegment.Stage(rawValue: kind) != nil else { return nil }
         return String(id[..<stage])
     }
 }
@@ -208,7 +239,11 @@ enum MiJSON {
     /// Control fields (status and numeric cursors) cannot default to success.
     static func controlInteger(_ value: Any?) -> Int? {
         if let n = value as? NSNumber {
+#if canImport(CoreFoundation)
             guard CFGetTypeID(n) != CFBooleanGetTypeID() else { return nil }
+#else
+            guard n !== NSNumber(value: true), n !== NSNumber(value: false) else { return nil }
+#endif
             return Int(n.stringValue)
         }
         return (value as? String).flatMap(Int.init)

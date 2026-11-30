@@ -207,8 +207,8 @@ actor SyncEngine {
 
         case .sleep:
             let items = try await fetchSleepData(startTime: startTime, endTime: endTime, now: now)
-            let sessions = MiSleepSession.reconciled(MiParser.sleepSessions(items))
-            let samples = sessions.filter { wakeWindow.contains($0.endAt) }.flatMap(TypeMapper.sleepSamples)
+            let sessions = MiSleepSession.waking(MiParser.sleepSessions(items), in: wakeWindow)
+            let samples = sessions.flatMap(TypeMapper.sleepSamples)
             return groupBySampleType(samples)
 
         case .spo2:

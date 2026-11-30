@@ -100,7 +100,7 @@ final class TypeMapperTests: XCTestCase {
         XCTAssertEqual(samples.count, 5)
 
         let inBed = try XCTUnwrap(samples.first {
-            ($0.metadata?[HKMetadataKeyExternalUUID] as? String) == "mi_fitness_sleep_123_456_inBed"
+            ($0.metadata?[HKMetadataKeyExternalUUID] as? String) == "mi_fitness_sleep_123_456_inBed_\(Int(start.timeIntervalSince1970))"
         })
         XCTAssertEqual(inBed.value, HKCategoryValueSleepAnalysis.inBed.rawValue)
 
@@ -182,6 +182,45 @@ final class TypeMapperTests: XCTestCase {
                        [midnight: 480])
         XCTAssertEqual(HealthKitReader.sleepTotals([(full, nil), (duplicate, nil)], start: start, end: end, calendar: calendar),
                        [calendar.startOfDay(for: start): 60, midnight: 420])
+    }
+
+    func testSameKeyNapDoesNotReplaceLegacyBedAndRepeatsAreIdempotent() throws {
+        let original = night("watch_a_1", [(0, 7200, .deep)])
+        let old = HKCategorySample(type: HKCategoryType(.sleepAnalysis), value: HKCategoryValueSleepAnalysis.inBed.rawValue,
+                                   start: original.startAt, end: original.endAt,
+                                   metadata: [HKMetadataKeyExternalUUID: original.id + "_inBed"])
+        let offset = 14.0 * 3600
+        let nap = MiSleepSession(sleepId: original.sleepId, startAt: original.startAt.addingTimeInterval(offset),
+                                 endAt: original.endAt.addingTimeInterval(offset), durationMinutes: 120,
+                                 timeAsleepMinutes: 0, timeAwakeMinutes: 0, sleepScore: nil, isNap: true, segments: [])
+        let both = [original, nap].flatMap(TypeMapper.sleepSamples)
+        let existing = [old] + Array(TypeMapper.sleepSamples(original).dropFirst())
+        let first = HealthWriter.replacementPlan(incoming: both, existing: existing, refreshExisting: true)
+        XCTAssertEqual(first.write.count, 1)
+        XCTAssertEqual(first.write.first?.startDate, nap.startAt)
+        XCTAssertTrue(first.remove.isEmpty)
+        let repeated = HealthWriter.replacementPlan(incoming: both, existing: existing + first.write, refreshExisting: true)
+        XCTAssertTrue(repeated.write.isEmpty && repeated.remove.isEmpty)
+    }
+
+    func testNaturalDayClipsAndUnionsIndependentRingsOnClockChanges() throws {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = try XCTUnwrap(TimeZone(identifier: "America/Los_Angeles"))
+        for (month, d, hours) in [(3, 8, 23), (11, 1, 25)] {
+            let t = try XCTUnwrap(cal.date(from: DateComponents(year: 2026, month: month, day: d)))
+            func reading(_ kind: SleepDay.Kind, _ start: Double, _ end: Double) -> SleepDay.Reading {
+                .init(id: UUID(), kind: kind, full: DateInterval(start: t.addingTimeInterval(start), end: t.addingTimeInterval(end)), source: "Fixture")
+            }
+            let night = reading(.bed, -3600, 7200), nap = reading(.bed, 45000, 46800)
+            let rem = reading(.rem, -900, 1800), deep = reading(.deep, 900, 3600)
+            let result = SleepDay(date: t, calendar: cal, readings: [nap, rem, night, deep, night])
+            XCTAssertEqual(result.interval.duration, Double(hours * 3600))
+            XCTAssertEqual(result.merged { $0 == .bed }.map(\.duration), [7200, 1800])
+            XCTAssertEqual(result.merged(\.asleep).map(\.duration), [3600])
+            XCTAssertEqual(result.ticks.filter { $0.label.contains("①") || $0.label.contains("②") }.count, hours == 25 ? 2 : 0)
+            XCTAssertTrue(SleepDay(date: t, calendar: cal, readings: [nap]).merged(\.asleep).isEmpty)
+            XCTAssertTrue(SleepDay(date: t, calendar: cal, readings: [deep]).merged { $0 == .bed }.isEmpty)
+        }
     }
 
     func testHRVSample() throws {

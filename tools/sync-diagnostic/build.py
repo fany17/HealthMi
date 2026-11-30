@@ -14,7 +14,7 @@ FITNESS = APP / "MiFitness"
 
 
 def methods(path, names):
-    source = path.read_text()
+    source = path.read_text(encoding="utf-8")
     result = []
     for name in names:
         # These types declare methods at one indentation level. Fail at build time

@@ -1,5 +1,16 @@
 # HealthMi 只读诊断
 
+## Windows 上的睡眠专用核对
+
+在安装了 Edge 的 Windows 电脑使用 Python 3.11+，依赖为 playwright、httpx、pydantic 2 和 tzdata。运行以下命令后在弹出的小米官方窗口登录。默认仅查询指定起床日及相邻日，加上 `--month` 会用同一会话额外查询该月和边界日。程序逐页校验并在内存比较目标日起床的原始行，只输出计数。失去连接、取消或分页异常时，未完成的窗口不能据此判断为空。
+
+```powershell
+python tools/sync-diagnostic/pc_sleep.py --region cn --date 2025-11-12 --month
+```
+
+有 Swift 工具链时，可在含完整 Git 历史的仓库内运行 `python tools/sync-diagnostic/build_replay.py SleepReplay.exe`，然后在上述命令加上 `--replay .\SleepReplay.exe`。`build/pc/SleepReplay.exe` 会自动识别。回放程序从标准输入读取同一批记录，在本机比较首发逐行映射、1.3.2 的两种筛选顺序与工作区代码。Mac 使用 `run.command --sleep-only --region cn --date 2025-11-12` 时也只请求睡眠。Apple 健康的实际写入与读回需要在手机验证。
+
+
 用这份工具定位小米运动健康里有记录、HealthMi 却看不到的情况。可单独在 Mac 使用，手机上的 HealthMi 即使签名过期也可以查云端。预构建包面向 macOS 12 及以上，包含 Intel 和 Apple 芯片版本。
 
 1. 解压下载的包。GitHub Actions 的附件内还有一层 `HealthMi-Diagnostic-macOS.zip`，请一并解开，并将同一目录中的文件放在一起。
