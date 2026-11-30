@@ -1,0 +1,47 @@
+name: Mac read-only sync diagnostic
+on:
+  workflow_dispatch:
+  push:
+    branches: [codex/readonly-sync-diagnostic]
+    paths: ['tools/sync-diagnostic/**', '.github/workflows/sync-diagnostic.yml']
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-15-intel
+    timeout-minutes: 20
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Build for macOS 12 on Apple silicon and Intel
+        run: |
+          mkdir -p build/HealthMi-Diagnostic
+          python3 tools/sync-diagnostic/build.py --target x86_64-apple-macos12.0 build/intel
+          python3 tools/sync-diagnostic/build.py --target arm64-apple-macos12.0 build/arm
+          lipo -create build/intel build/arm -output build/HealthMi-Diagnostic/HealthMiDiagnostic
+          codesign --force --sign - build/HealthMi-Diagnostic/HealthMiDiagnostic
+          lipo -verify_arch x86_64 arm64 build/HealthMi-Diagnostic/HealthMiDiagnostic
+          codesign --verify --strict build/HealthMi-Diagnostic/HealthMiDiagnostic
+      - name: Run on synthetic data and an in-process fake Xiaomi service
+        run: |
+          set -o pipefail
+          build/HealthMi-Diagnostic/HealthMiDiagnostic --self-test | tee build/HealthMi-Diagnostic/self-test.txt
+      - name: Package the runnable script
+        run: |
+          cp tools/sync-diagnostic/run.command tools/sync-diagnostic/README.md build/HealthMi-Diagnostic/
+          chmod 755 build/HealthMi-Diagnostic/run.command
+          git rev-parse HEAD > build/HealthMi-Diagnostic/source-commit.txt
+          cd build
+          ditto -c -k --keepParent HealthMi-Diagnostic HealthMi-Diagnostic-macOS.zip
+          shasum -a 256 HealthMi-Diagnostic-macOS.zip > HealthMi-Diagnostic-macOS.zip.sha256
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: HealthMi-Diagnostic-macOS
+          path: |
+            build/HealthMi-Diagnostic-macOS.zip
+            build/HealthMi-Diagnostic-macOS.zip.sha256
+          if-no-files-found: error
+          retention-days: 30
