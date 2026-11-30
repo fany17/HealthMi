@@ -99,6 +99,7 @@ struct SyncState { var lastSyncedEnd: Date? }
         emptyResponse = false
         failCredentialSave = false
         UserDefaults.standard.set(true, forKey: "automatic_sync_enabled")
+        UserDefaults.standard.removeObject(forKey: "last_attempted_background_type")
         UserDefaults.standard.removeObject(forKey: "last_successful_sync_at")
         UserDefaults.standard.removeObject(forKey: "last_sync_failure")
         protectedDataAvailable = true
@@ -173,7 +174,8 @@ enum BackfillScope {
     }
     static func replace(samples: [MiStressSample], range: ClosedRange<Date>, in context: ModelContext) throws -> Int {
         if Fixture.failStressSave { throw MiLoginError.loginRejected }
-        context.stressRecords.removeAll { range.contains($0.timestamp) }
+        let ids = Set(samples.filter { range.contains($0.timestamp) }.map(\.id))
+        context.stressRecords.removeAll { ids.contains($0.id) }
         context.stressRecords += samples.filter { range.contains($0.timestamp) }
         return samples.count
     }
@@ -189,7 +191,7 @@ enum BackfillScope {
 @MainActor final class SyncEngine {
     let timeZone = MiRegion.current.timeZone
     let overlapDays = 1
-    func beginRun(background: Bool) async {}
+    func beginRun(background: Bool, incremental: Bool = true) async {}
     func requestCounts() async -> RequestCounts { RequestCounts(requests: Fixture.calls.count, retries: 0, pages: Fixture.calls.count) }
     func connect(userId: String, passToken: String) async throws {
         Fixture.connectionCount += 1

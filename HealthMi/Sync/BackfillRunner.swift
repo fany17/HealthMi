@@ -22,6 +22,13 @@ enum BackfillPlanner {
         }
         return pieces
     }
+
+    static func smaller(_ range: SyncDateRange) -> [SyncDateRange] {
+        let weeks = split(range, size: .week)
+        if weeks.count > 1 { return weeks }
+        let days = split(range, size: .day)
+        return days.count > 1 ? days : []
+    }
 }
 
 struct BackfillFailure: Error {
@@ -41,14 +48,14 @@ enum BackfillRunner {
     ) async throws {
         for pending in store.pending(scope: scope, type: type, range: range, now: now) {
             for month in BackfillPlanner.split(pending, size: .month) {
-                try await visit(month, size: .month, type: type, scope: scope, store: store,
+                try await visit(month, type: type, scope: scope, store: store,
                                 now: now, attempt: attempt, completed: completed)
             }
         }
     }
 
     private static func visit(
-        _ range: SyncDateRange, size: BackfillPlanner.Size, type: SyncDataType,
+        _ range: SyncDateRange, type: SyncDataType,
         scope: String, store: BackfillProgressStore, now: Date,
         attempt: (SyncDateRange) async throws -> Void, completed: (SyncDateRange) -> Void
     ) async throws {
@@ -58,16 +65,11 @@ enum BackfillRunner {
             try Task.checkCancellation()
         } catch {
             if Task.isCancelled || error is CancellationError { throw CancellationError() }
-            if case MiAPIError.paginationLimit = error,
-               SyncDateRange.calendar(in: range.timeZone).startOfDay(for: range.end) > range.start {
-                let smaller: BackfillPlanner.Size = size == .month ? .week : .day
-                // A short month fragment may already fit within seven days. In
-                // that case skip an identical request and split directly by day.
-                let weeks = BackfillPlanner.split(range, size: smaller)
-                let pieces = weeks.count > 1 ? weeks : BackfillPlanner.split(range, size: .day)
-                let actualSize: BackfillPlanner.Size = weeks.count > 1 ? smaller : .day
+            if case MiAPIError.paginationLimit = error {
+                let pieces = BackfillPlanner.smaller(range)
+                if pieces.isEmpty { throw BackfillFailure(range: range, underlying: error) }
                 for piece in pieces {
-                    try await visit(piece, size: actualSize, type: type, scope: scope, store: store,
+                    try await visit(piece, type: type, scope: scope, store: store,
                                     now: now, attempt: attempt, completed: completed)
                 }
                 return

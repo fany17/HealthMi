@@ -9,6 +9,7 @@ on:
       - 'HealthMiTests/**'
       - 'project.yml'
       - 'tools/virtual-sync/**'
+      - 'tools/sync-diagnostic/**'
       - '.github/workflows/ios-build.yml'
 
 permissions:
@@ -51,6 +52,11 @@ jobs:
           for suite in app engine stress; do
             python3 tools/virtual-sync/run.py --suite "$suite" 2>&1 | tee "build/virtual-$suite.log"
           done
+
+      - name: Run iPhone pull regressions against the in-process Xiaomi fixture
+        run: |
+          python3 tools/sync-diagnostic/build.py --iphone-pull-test build/HealthMiAppPullCheck
+          build/HealthMiAppPullCheck | tee build/iphone-pull-test.log
 
       - name: Build for iOS Simulator
         run: |
@@ -114,6 +120,7 @@ jobs:
             build/source-commit.txt
             build/test-results.json
             build/virtual-*.log
+            build/iphone-pull-test.log
             build/MAC_HANDOFF.md
           if-no-files-found: error
           retention-days: 30

@@ -54,14 +54,17 @@ enum StressStore {
         writeContext.autosaveEnabled = false
         let start = range.lowerBound
         let end = range.upperBound
+        let incoming = samples.filter { range.contains($0.timestamp) }
+        guard !incoming.isEmpty else { return 0 }
+        let ids = Set(incoming.map(\.id))
         let descriptor = FetchDescriptor<StressRecord>(
             predicate: #Predicate { $0.timestamp >= start && $0.timestamp <= end }
         )
-        for record in try writeContext.fetch(descriptor) {
+        for record in try writeContext.fetch(descriptor) where ids.contains(record.externalID) {
             writeContext.delete(record)
         }
         var seen = Set<String>()
-        for sample in samples where range.contains(sample.timestamp) && seen.insert(sample.id).inserted {
+        for sample in incoming where seen.insert(sample.id).inserted {
             writeContext.insert(StressRecord(externalID: sample.id, timestamp: sample.timestamp, stressScore: sample.stressScore))
         }
         try Task.checkCancellation()

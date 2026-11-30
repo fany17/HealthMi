@@ -1,6 +1,8 @@
-# HealthMi 1.3.0 签名覆盖安装交接
+# HealthMi 1.3.1 签名覆盖安装交接
 
-以 GitHub Actions 产物中的 `source-commit.txt` 为准。此 IPA 没有 Apple 签名；附带的 `HealthMi.entitlements` 是签名输入，不能代替有效描述文件。应用版本 1.3.0（3），iOS 17.0+，源工程 Bundle ID 仍为 `com.healthmi.HealthMi`。
+以 GitHub Actions 产物中的 `source-commit.txt` 为准。此 IPA 需要用支持 HealthKit 的描述文件和附带的 `HealthMi.entitlements` 签名。应用版本 1.3.1（4），iOS 17.0+，源工程 Bundle ID 为 `com.healthmi.HealthMi`。
+
+覆盖安装后，在「重新回填历史」选一个已知有缺口的日期。1.3.0 的回填完成记录缺少响应校验信息，首次主动选择该范围时会重新核对。同一日期后续可续传。同步历史会分别显示本轮有效页中的原始条目数、已完成部分的映射数和写入数。
 
 ## Mac 上的 Codex
 

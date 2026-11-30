@@ -122,7 +122,7 @@ private func checkPullTransport() async throws {
         } catch MiAPIError.missingList where scenario != .invalidMore {
             let pages = await cloud.pages
             try verify(pages == (scenario == .failedSecondPage ? 1 : 0), "取数 · \(scenario.rawValue) 返回错误，保留已成功页数")
-        } catch MiAPIError.invalidResponse("has_more") where scenario == .invalidMore {
+        } catch MiAPIError.invalidResponse where scenario == .invalidMore {
             try verify(true, "取数 · 已有下一页游标时，异常分页标记返回错误")
         }
         await cloud.close()

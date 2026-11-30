@@ -16,6 +16,26 @@ private actor PageFixture {
 }
 
 final class MiPaginationTests: XCTestCase {
+    func testPageEnvelopeFlagsAndOpaqueCursor() throws {
+        func page(_ fields: [String: Any]) throws -> MiPage {
+            try MiPage.decode(result: fields, listKey: "data_list") { _ in throw CancellationError() }
+        }
+        XCTAssertFalse(try page(["data_list": []]).hasMore)
+        let opaque = "abc/\"+\\\n="
+        let flags: [Any] = [true, 1, "1", "true"]
+        for flag in flags { XCTAssertEqual(try page(["data_list": [], "has_more": flag, "next_key": opaque]).nextKey, opaque) }
+        let body = MiAPIClient.dataString(startTime: 1, endTime: 2, key: "sleep", nextKey: opaque)
+        let decoded = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(body.utf8)) as? [String: Any])
+        XCTAssertEqual(decoded["next_key"] as? String, opaque)
+        let invalid: [[String: Any]] = [[:], ["data_list": [1]], ["data_list": [], "has_more": NSNull()],
+            ["data_list": [], "has_more": 2], ["data_list": [], "has_more": true, "next_key": false],
+            ["data_list": [], "next_key": "next"], ["data_list": [], "has_more": "true", "next_key": "  "]]
+        for fields in invalid { XCTAssertThrowsError(try page(fields)) }
+        XCTAssertNil(MiJSON.controlInteger(false))
+        XCTAssertNil(MiJSON.controlInteger("oops"))
+        XCTAssertNil(MiJSON.int("NaN"))
+    }
+
     func testExactly200PagesCanComplete() async throws {
         let fixture = PageFixture(total: 200)
         _ = try await MiPagination.fetch(delayNanoseconds: 0) { await fixture.load($0) }

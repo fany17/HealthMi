@@ -39,9 +39,9 @@ actor SyncEngine {
         sleepFailure = nil
     }
 
-    func beginRun(background: Bool) async {
+    func beginRun(background: Bool, incremental: Bool = true) async {
         clearCache()
-        await client.beginRun(background: background)
+        await client.beginRun(background: background, incremental: incremental)
     }
 
     func requestCounts() async -> RequestCounts { await client.requestCounts() }
@@ -107,12 +107,11 @@ actor SyncEngine {
             let samples = group.objects.compactMap { $0 as? HKSample }
             let existingStart = min(queryStart, samples.map(\.startDate).min() ?? queryStart)
             let existingEnd = max(queryEnd, samples.map(\.endDate).max() ?? queryEnd)
-            if forceBackfill {
-                try await writer.replace(
+            if forceBackfill || type == .sleep || type == .heartRate {
+                added += try await writer.replace(
                     group.objects, ofType: group.sampleType, start: existingStart, end: existingEnd,
-                    selectedRange: queryStart...queryEnd
+                    refreshExisting: forceBackfill
                 )
-                added += group.objects.count
             } else {
                 let existing = try await writer.existingExternalIDs(
                     ofType: group.sampleType, start: existingStart, end: existingEnd
@@ -196,7 +195,7 @@ actor SyncEngine {
 
         case .sleep:
             let items = try await fetchSleepData(startTime: startTime, endTime: endTime)
-            let samples = MiParser.sleepSessions(items).flatMap(TypeMapper.sleepSamples)
+            let samples = MiSleepSession.reconciled(MiParser.sleepSessions(items)).flatMap(TypeMapper.sleepSamples)
             return groupBySampleType(samples)
 
         case .spo2:

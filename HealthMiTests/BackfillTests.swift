@@ -61,6 +61,24 @@ final class BackfillTests: XCTestCase {
         XCTAssertEqual(reopened.pending(scope: "B", type: .sleep, range: whole, now: now), [whole])
     }
 
+    @MainActor func testLegacyCompletionsAreReverifiedOnlyForTheRequestedRange() throws {
+        let url = temporaryURL()
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        let whole = range("2026-01-01", "2026-01-31")
+        let day = range("2026-01-08", "2026-01-08")
+        let original = try BackfillProgressStore(url: url)
+        try original.record(scope: "A", type: .sleep, range: whole, now: now)
+        var legacy = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+        legacy["version"] = 1
+        try JSONSerialization.data(withJSONObject: legacy).write(to: url)
+        let upgraded = try BackfillProgressStore(url: url)
+        XCTAssertEqual(upgraded.pending(scope: "A", type: .sleep, range: day, now: now), [day])
+        try upgraded.record(scope: "A", type: .sleep, range: day, now: now)
+        let reopened = try BackfillProgressStore(url: url)
+        XCTAssertEqual(reopened.pending(scope: "A", type: .sleep, range: whole, now: now),
+                       [range("2026-01-01", "2026-01-07"), range("2026-01-09", "2026-01-31")])
+    }
+
     @MainActor func testOverlappingCompletionsMergeAndRecheckPreservesOutsideRange() throws {
         let url = temporaryURL()
         defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }

@@ -115,17 +115,32 @@ struct WindowComparison {
     let narrowInWindow: Int
     let narrowTotal: Int
 
+    let onlyWide: Int
+    let onlyNarrow: Int
+    let narrowWithoutTime: Int
+
     init(wide: [MiItem], narrow: [MiItem], window: Range<Date>) {
-        func inWindow(_ rows: [MiItem]) -> Int {
-            rows.filter { item in
-                guard let seconds = Self.timestamp(item) else { return false }
-                return window.contains(Date(timeIntervalSince1970: Double(seconds)))
-            }.count
+        func counts(_ rows: [MiItem]) -> [MiItem: Int] {
+            var indexed: [MiItem: Int] = [:]
+            for var item in rows {
+                guard let seconds = Self.timestamp(item), window.contains(Date(timeIntervalSince1970: Double(seconds))) else { continue }
+                if let data = item.valueData, let object = try? JSONSerialization.jsonObject(with: data, options: .fragmentsAllowed),
+                   let canonical = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys, .fragmentsAllowed]) {
+                    item.valueData = canonical
+                }
+                indexed[item, default: 0] += 1
+            }
+            return indexed
         }
-        wideInWindow = inWindow(wide)
+        let a = counts(wide), b = counts(narrow)
+        wideInWindow = a.values.reduce(0, +)
+        narrowInWindow = b.values.reduce(0, +)
         wideWithoutTime = wide.filter { Self.timestamp($0) == nil }.count
-        narrowInWindow = inWindow(narrow)
+        narrowWithoutTime = narrow.filter { Self.timestamp($0) == nil }.count
         narrowTotal = narrow.count
+        let common = a.reduce(0) { $0 + min($1.value, b[$1.key, default: 0]) }
+        onlyWide = wideInWindow - common
+        onlyNarrow = narrowInWindow - common
     }
 
     private static func timestamp(_ item: MiItem) -> Int? {
@@ -134,7 +149,7 @@ struct WindowComparison {
     }
 
     var line: String {
-        "短范围对照 · 按云端条目时间筛选：长范围内 \(wideInWindow)，短范围内 \(narrowInWindow)，短范围实际返回 \(narrowTotal)，长范围无法按时间归类 \(wideWithoutTime)"
+        "短范围对照 · 按云端条目时间筛选：长范围内 \(wideInWindow)，短范围内 \(narrowInWindow)，短范围实际返回 \(narrowTotal)，仅长范围 \(onlyWide)，仅短范围 \(onlyNarrow)（内容变化和重复次数均计入），无法按时间归类 长 \(wideWithoutTime) / 短 \(narrowWithoutTime)"
     }
 }
 
@@ -155,25 +170,11 @@ enum ServiceURL {
 
 enum PageDecoder {
     static func decode(_ obj: [String: Any]) throws -> MiPage {
-        guard let code = integer(obj["code"]) else { throw MiAPIError.invalidResponse("code") }
+        guard let code = MiJSON.controlInteger(obj["code"]) else { throw MiAPIError.invalidResponse("code") }
         guard code == 0 else { throw MiAPIError.service(code) }
         guard let result = obj["result"] as? [String: Any],
-              let rows = result["data_list"] as? [[String: Any]] else { throw MiAPIError.missingList }
-        // The service may omit has_more on a final page. Malformed values must
-        // not silently turn an unfinished query into an empty success.
-        let more: Bool
-        switch result["has_more"] {
-        case nil:
-            guard (MiJSON.string(result["next_key"]) ?? "").isEmpty else { throw MiAPIError.invalidResponse("has_more") }
-            more = false
-        case let n as NSNumber where n == 0 || n == 1: more = n == 1
-        case let s as String where ["0", "1", "false", "true"].contains(s): more = s == "1" || s == "true"
-        default: throw MiAPIError.invalidResponse("has_more")
-        }
-        // MiJSON.int in the audited app can trap on non-finite numeric strings.
-        // Validate the small set of numeric inputs used by these two parsers
-        // before passing an untrusted response to the real method bodies.
-        let items = try rows.map { row -> MiItem in
+              result["data_list"] is [[String: Any]] else { throw MiAPIError.missingList }
+        return try MiPage.decode(result: result, listKey: "data_list") { row in
             for key in ["time", "zone_offset"] { try checkNumber(row[key]) }
             let item = Wire.makeItem(row)
             if let value = item.valueData.flatMap(MiJSON.object) {
@@ -186,13 +187,6 @@ enum PageDecoder {
             }
             return item
         }
-        return MiPage(items: items, hasMore: more, nextKey: MiJSON.string(result["next_key"]))
-    }
-
-    private static func integer(_ value: Any?) -> Int? {
-        if let s = value as? String { return Int(s) }
-        if let n = value as? NSNumber { return Int(n.stringValue) }
-        return nil
     }
 
     private static func checkNumber(_ value: Any?) throws {
@@ -219,6 +213,7 @@ struct SleepReport {
         requestedDays = day.dayCount
         let calendar = day.calendar
         var previous = [String: Date]()
+        var sessions: [MiSleepSession] = []
         for item in items {
             let object = item.valueData.flatMap(MiJSON.object)
             if object == nil { nonObjectValues += 1 }
@@ -229,6 +224,7 @@ struct SleepReport {
             }
             guard s.endAt > s.startAt else { badIntervals += 1; continue }
             guard (s.startAt < day.end && s.endAt > day.start) || day.contains(s.endAt) else { otherDays += 1; continue }
+            sessions.append(s)
             target += 1
             let endsInWindow = day.contains(s.endAt)
             let wakeDate = calendar.startOfDay(for: s.endAt)
@@ -263,8 +259,12 @@ struct SleepReport {
                 }
             }
         }
-        uniqueStages = previous.count
-        expected = previous
+        for session in MiSleepSession.reconciled(sessions) {
+            for sample in TypeMapper.sleepSamples(session) where sample.value != .inBed {
+                if expected[sample.id] == nil { expected[sample.id] = sample.end }
+            }
+        }
+        uniqueStages = expected.count
     }
 
     var finding: String {
@@ -275,12 +275,12 @@ struct SleepReport {
         }
         if onlyInBed == target { return "目标会话全部只映射出卧床，HealthMi 无法据此计算睡着时长。" }
         if awakeOnly + onlyInBed == target { return "目标会话只映射出卧床或清醒，没有可累计的睡着分期。" }
-        if shortStages > 0 || parsedStages < rawStages {
+        if mappedStages < parsedStages || parsedStages < rawStages {
             return "已定位到写入前的损失，请看下面原始、解析、映射三列及仅卧床会话数。"
         }
         if onlyInBed > 0 { return "部分会话仅映射出卧床，请核对云端分期条目和小米 App 的同日起床记录。" }
         if asleepStartingEarlier > 0 && asleepStartingOnDay == 0 {
-            return "已映射出睡着分期，但这些分期都在其他日期开始。HealthMi 每日趋势按分期开始日期统计。"
+            return "已映射出睡着分期，但这些分期都在其他日期开始。新版本按可核对的睡眠会话起床日统计。"
         }
         return "目标睡眠已经走到映射阶段，可进一步与手机已存样本和显示日期对照。"
     }
@@ -291,7 +291,7 @@ struct SleepReport {
         "目标日相关会话 \(target)，目标日起床 \(wakeDay)，跨入目标日 \(crossMidnight)，仅映射出卧床 \(onlyInBed)",
         "按起床日覆盖：\(requestedDays) 天中，有睡眠记录 \(wakeDays.count) 天，有可映射分期 \(stagedWakeDays.count) 天",
         "目标会话缺少 items \(missingList)，items 格式异常 \(wrongList)，未识别的分期编码 \(unsupportedStates)",
-        "目标分期条目 \(rawStages) → 解析 \(parsedStages) → 映射 \(mappedStages) → 本批唯一 \(uniqueStages)，因不足半分钟过滤 \(shortStages)，同 ID 结束时间有变化 \(stageIDRevisions)",
+        "目标分期条目 \(rawStages) → 解析 \(parsedStages) → 映射 \(mappedStages) → 本批唯一 \(uniqueStages)，其中不足半分钟的有效片段 \(shortStages)，同 ID 结束时间有变化 \(stageIDRevisions)",
         "仅有清醒分期的目标会话 \(awakeOnly)，去重后睡着分期按开始日归属：起床当日起始 \(asleepStartingOnDay)，更早日期起始 \(asleepStartingEarlier)"
     ] }
 }
@@ -305,7 +305,7 @@ struct PulseReport {
         let points = MiParser.heartRateSamples(resting ? [] : items, restingItems: resting ? items : [])
         parsed = points.count
         mapped = points.compactMap(TypeMapper.heartRateSample).count
-        var first = [String: Double]()
+        var firstAtSecond = [Date: Double]()
         for (item, p) in zip(items, points) {
             let raw = item.valueData.flatMap(MiJSON.object) ?? [:]
             if raw["bpm"] == nil && raw["items"] is [Any] { nestedWithoutBPM += 1 }
@@ -313,26 +313,24 @@ struct PulseReport {
             if abs(p.timestamp.timeIntervalSince1970) >= 1e11 { suspectUnits += 1 }
             guard day.contains(p.timestamp) else { outside += 1; continue }
             guard let mapped = TypeMapper.heartRateSample(p) else { continue }
-            if let old = first[mapped.id] {
-                if old != mapped.value { different += 1 }
-            } else {
-                first[mapped.id] = mapped.value
-                expected[mapped.id] = p.timestamp
+            if expected.updateValue(p.timestamp, forKey: mapped.id) == nil {
+                if let old = firstAtSecond[p.timestamp], old != mapped.value { different += 1 }
+                else { firstAtSecond[p.timestamp] = mapped.value }
             }
         }
-        unique = first.count
+        unique = expected.count
     }
     var finding: String {
         if rows == 0 { return "该心率接口在所选日返回零条。" }
         if mapped == 0 { return "接口返回了记录，当前映射没有产生有效心率点。请看数值字段和嵌套结构计数。" }
         if unique == 0 { return "已映射的点均未落到所选日，请看时间字段和单位。" }
-        if different > 0 { return "已确认有数值不同的点因同秒标识相同而合并。" }
+        if different > 0 { return "已保留同一秒内数值不同的心率点。" }
         if mapped < parsed { return "已经定位到解析之后、写入之前有心率点被过滤。" }
         return "已映射出目标日心率，可与手机已存样本对照。"
     }
     var lines: [String] { [
         "定位：" + finding,
         "云端 \(rows) → 解析 \(parsed) → 正值可映射 \(mapped)，落到目标日期外 \(outside)（时间为零 \(missingTime)，疑似时间单位异常 \(suspectUnits)）",
-        "目标日同类型按秒去重后 \(unique)，与同秒首条数值不同而合并 \(different)，只有嵌套列表且缺少顶层 bpm \(nestedWithoutBPM)"
+        "目标日按类型、秒和数值去重后 \(unique)，与同秒首条数值不同且保留 \(different)，只有嵌套列表且缺少顶层 bpm \(nestedWithoutBPM)"
     ] }
 }

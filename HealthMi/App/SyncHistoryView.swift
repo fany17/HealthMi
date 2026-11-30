@@ -16,6 +16,12 @@ struct SyncHistoryView: View {
                             .font(.caption).foregroundStyle(.secondary)
                         Text("\(String(format: "%.1f", metric.durationSeconds)) 秒 · \(metric.counts.requests) 次请求 · \(metric.counts.retries) 次重试 · \(metric.counts.pages) 页")
                             .font(.caption)
+                        if let raw = metric.counts.rawRows, let mapped = metric.mapped, let written = metric.written {
+                            Text("已解析页原始条目 \(raw) · 完成部分映射 \(mapped) · 写入 \(written)")
+                                .font(.caption)
+                        }
+                        if let segments = metric.completedSegments { Text("已完成 \(segments) 个日期/类型分段").font(.caption) }
+                        if let reason = metric.reason { Text(reason).font(.caption).foregroundStyle(.secondary) }
                     }
                 }
             }
@@ -61,7 +67,7 @@ struct SyncHistoryView: View {
                 Text(entry.timestamp.formatted(date: .abbreviated, time: .shortened))
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                Text("拉取 \(entry.fetched)")
+                Text(entry.success ? "映射 \(entry.fetched)" : "未完成")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             }

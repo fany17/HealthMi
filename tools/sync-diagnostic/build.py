@@ -37,6 +37,7 @@ def iphone_pull_sources(temp):
     fixture_init = """    init(fixtureSession: URLSession, fixtureCookie: String) {
         self.region = .cn
         self.session = fixtureSession
+        self.pageDelay = 0
         self.state = MiSessionState(userId: "fixture", passToken: "fixture",
                                    ssecurity: Array(FixtureProtocol.secret), cookies: fixtureCookie)
     }

@@ -16,7 +16,7 @@ class HKObject: @unchecked Sendable {
     var metadata: [String: Any]?
     init(id: String) { metadata = [HKMetadataKeyExternalUUID: id] }
 }
-final class HKSample: HKObject, @unchecked Sendable {
+class HKSample: HKObject, @unchecked Sendable {
     let sampleType: HKSampleType
     let startDate: Date
     let endDate: Date
@@ -26,6 +26,16 @@ final class HKSample: HKObject, @unchecked Sendable {
         super.init(id: id)
     }
 }
+struct HKUnit {
+    static func count() -> Self { Self() }
+    static func minute() -> Self { Self() }
+    func unitDivided(by: Self) -> Self { self }
+}
+struct VirtualQuantity {
+    var value: Double = 0
+    func doubleValue(for unit: HKUnit) -> Double { value }
+}
+final class HKQuantitySample: HKSample, @unchecked Sendable { var quantity = VirtualQuantity() }
 enum HKQuery {
     static func predicateForSamples(withStart start: Date, end: Date?) -> NSPredicate {
         NSPredicate { object, _ in
@@ -52,7 +62,7 @@ actor MiAPIClient {
     let failure: Bool
     var requestCount = 0
     init(items: [MiItem] = [], failure: Bool = false) { self.items = items; self.failure = failure }
-    func beginRun(background: Bool) async {}
+    func beginRun(background: Bool, incremental: Bool = true) async {}
     func requestCounts() async -> RequestCounts { RequestCounts(requests: requestCount, retries: 0, pages: requestCount) }
     func connect(userId: String, passToken: String) async throws {}
     func fetchData(key: String, startTime: Int, endTime: Int) async throws -> [MiItem] {
@@ -74,6 +84,7 @@ enum VirtualError: Error { case fetch, save, delete }
 // The test harness reads it after that operation completes; no parallel access.
 final class VirtualStore: @unchecked Sendable {
     var samples: [HKSample] = []
+    var lastWorkout: TypeMapper.WorkoutDraft?
     var failSave = false
     var failDelete = false
     var events: [String] = []
@@ -101,13 +112,16 @@ actor HealthWriter {
         try await store.delete(old)
         return old.count
     }
-    func saveWorkout(_ draft: TypeMapper.WorkoutDraft) async throws -> HKObject { HKObject(id: draft.externalUUID) }
+    func saveWorkout(_ draft: TypeMapper.WorkoutDraft) async throws -> HKObject {
+        store.lastWorkout = draft
+        return HKObject(id: draft.externalUUID)
+    }
     func queryPage(type: HKSampleType, predicate: NSPredicate, anchor: Date?, limit: Int = 1000) async throws -> [HKSample] {
         Array(store.samples.filter { $0.sampleType == type && predicate.evaluate(with: $0) && $0.endDate >= (anchor ?? .distantPast) }.sorted { $0.startDate < $1.startDate }.prefix(limit))
     }
 }
 enum TypeMapper {
-    struct WorkoutDraft { let externalUUID: String }
+    struct WorkoutDraft { let externalUUID: String; var avgHeartRateBpm: Int?; var maxHeartRateBpm: Int? }
     static func sleepSamples(_ session: MiSleepSession) -> [HKSample] {
         session.segments.map { HKSample(id: "sleep_\(Int($0.startAt.timeIntervalSince1970))", type: .init(.sleepAnalysis), start: $0.startAt, end: $0.endAt) }
     }

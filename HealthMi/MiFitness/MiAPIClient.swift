@@ -69,6 +69,8 @@ actor MiAPIClient {
     private let sportRecordsPath = "/app/v1/data/get_sport_records_by_time"
     private let metrics = RequestMetrics()
     private var background = false
+    private var splitIncremental = false
+    private var pageDelay: UInt64 = 200_000_000
 
     private var state: MiSessionState?
     private let session: URLSession
@@ -85,8 +87,9 @@ actor MiAPIClient {
 
     var isConnected: Bool { state != nil }
 
-    func beginRun(background: Bool) {
+    func beginRun(background: Bool, incremental: Bool = true) {
         self.background = background
+        splitIncremental = incremental && !background
         // 后台交给下一次系统调度重试，不在短暂执行窗口里指数退避。
         maxRetries = background ? 0 : 3
         metrics.reset()
@@ -108,9 +111,14 @@ actor MiAPIClient {
     static func dataString(
         startTime: Int, endTime: Int, key: String, limit: Int? = nil, nextKey: String? = nil
     ) -> String {
-        var s = "{\"start_time\":\(startTime),\"end_time\":\(endTime),\"key\":\"\(key)\""
+        func quoted(_ value: String) -> String {
+            // A JSON string is always encodable. Escape opaque cursors without changing key order.
+            let data = try! JSONSerialization.data(withJSONObject: value, options: [.fragmentsAllowed, .withoutEscapingSlashes])
+            return String(decoding: data, as: UTF8.self)
+        }
+        var s = "{\"start_time\":\(startTime),\"end_time\":\(endTime),\"key\":\(quoted(key))"
         if let limit { s += ",\"limit\":\(limit)" }
-        if let nextKey { s += ",\"next_key\":\"\(nextKey)\"" }
+        if let nextKey { s += ",\"next_key\":\(quoted(nextKey))" }
         s += "}"
         return s
     }
@@ -206,12 +214,17 @@ actor MiAPIClient {
         guard let obj = MiJSON.object(from: Data(plain)) else {
             throw MiAPIError.invalidResponse("解密后不是合法 JSON")
         }
-        let code = MiJSON.int(obj["code"]) ?? -1
+        guard let code = MiJSON.controlInteger(obj["code"]) else {
+            throw MiAPIError.invalidResponse("缺少有效的 API 状态码")
+        }
         guard code == 0 else {
             throw MiAPIError.api(code: code, message: MiJSON.string(obj["message"]))
         }
         // 与 Python 一致：返回内层 result 字典（data_list / sport_records 都在里面）
-        return MiJSON.object(from: Data(plain))?["result"] as? [String: Any] ?? [:]
+        guard let result = obj["result"] as? [String: Any] else {
+            throw MiAPIError.invalidResponse("缺少有效的 result 对象")
+        }
+        return result
     }
 
     private func percentEncode(_ value: String) -> String {
@@ -222,25 +235,41 @@ actor MiAPIClient {
 
     /// 按 key 拉取某时间区间的数据（对应 `_fetch_key`）。
     func fetchData(key: String, startTime: Int, endTime: Int) async throws -> [MiItem] {
-        try await MiPagination.fetch { cursor in
-            try await self.fetchPage(key: key, startTime: startTime, endTime: endTime, cursor: cursor, sport: false)
-        }
+        try await fetchPages(key: key, startTime: startTime, endTime: endTime, sport: false)
     }
 
     /// 拉取运动记录（对应 `_fetch_sport_records_by_time`）。
     func fetchSportRecords(startTime: Int, endTime: Int) async throws -> [MiItem] {
-        try await MiPagination.fetch { cursor in
-            try await self.fetchPage(key: "sport", startTime: startTime, endTime: endTime, cursor: cursor, sport: true)
+        try await fetchPages(key: "sport", startTime: startTime, endTime: endTime, sport: true)
+    }
+
+    private func fetchPages(key: String, startTime: Int, endTime: Int, sport: Bool) async throws -> [MiItem] {
+        do {
+            return try await MiPagination.fetch(delayNanoseconds: pageDelay) { cursor in
+                try await self.fetchPage(key: key, startTime: startTime, endTime: endTime, cursor: cursor, sport: sport)
+            }
+        } catch MiAPIError.paginationLimit where splitIncremental {
+            let start = Date(timeIntervalSince1970: Double(startTime))
+            let end = Date(timeIntervalSince1970: Double(endTime))
+            let range = try SyncDateRange(start: start, end: end, timeZone: region.timeZone, now: end)
+            let parts = BackfillPlanner.smaller(range)
+            guard !parts.isEmpty else { throw MiAPIError.paginationLimit }
+            var items: [MiItem] = []
+            for part in parts {
+                try Task.checkCancellation()
+                items += try await fetchPages(key: key, startTime: max(startTime, part.startTime),
+                                              endTime: min(endTime, part.endTime), sport: sport)
+            }
+            return items
         }
     }
 
     private func fetchPage(key: String, startTime: Int, endTime: Int, cursor: String?, sport: Bool) async throws -> MiPage {
         let body = Self.dataString(startTime: startTime, endTime: endTime, key: key, limit: sport ? 50 : nil, nextKey: cursor)
         let result = try await signedRequest(path: sport ? sportRecordsPath : dataPath, dataString: body)
-        metrics.page()
-        let list = result[sport ? "sport_records" : "data_list"] as? [[String: Any]] ?? []
-        return MiPage(items: list.map(Self.makeItem), hasMore: MiJSON.bool(result["has_more"]) ?? false,
-                      nextKey: MiJSON.string(result["next_key"]))
+        let page = try MiPage.decode(result: result, listKey: sport ? "sport_records" : "data_list", makeItem: Self.makeItem)
+        metrics.page(rows: page.items.count)
+        return page
     }
 
     // MARK: - 时间换算（中国区 +08:00）

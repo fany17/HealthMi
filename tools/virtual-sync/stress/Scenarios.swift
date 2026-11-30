@@ -22,24 +22,24 @@ import Foundation
             MiStressSample(timestamp: date(200), stressScore: 40),
             MiStressSample(timestamp: date(201), stressScore: 99),
         ], range: date(100)...date(200), in: context)
-        check("replace exactly includes both boundaries and preserves outside history", container.records.map(\.timestamp).sorted() == [date(99),date(100),date(200),date(201)])
+        check("replace includes both boundaries and preserves omitted and outside history", container.records.map(\.timestamp).sorted() == [date(99),date(100),date(150),date(200),date(201)])
         check("duplicate input is inserted once; out-of-range input cannot overwrite history", added == 2 && container.records.first { $0.timestamp == date(201) }?.stressScore == 5)
         check("replacement is committed once using a separate context", container.commits == 1 && context.records.count == 5)
         let before = container.records.map(\.externalID)
         container.failSave = true
         var threw = false
-        do { _ = try StressStore.replace(samples: [], range: date(100)...date(200), in: context) }
+        do { _ = try StressStore.replace(samples: [MiStressSample(timestamp: date(100), stressScore: 42)], range: date(100)...date(200), in: context) }
         catch { threw = true }
         check("save error escapes and committed records remain intact", threw && container.records.map(\.externalID) == before && container.commits == 1)
         container.failSave = false
         container.failFetch = true
         threw = false
-        do { _ = try StressStore.replace(samples: [], range: date(100)...date(200), in: context) }
+        do { _ = try StressStore.replace(samples: [MiStressSample(timestamp: date(100), stressScore: 42)], range: date(100)...date(200), in: context) }
         catch { threw = true }
         check("fetch error cannot turn into destructive empty replacement", threw && container.records.map(\.externalID) == before && container.commits == 1)
         container.failFetch = false
         _ = try StressStore.replace(samples: [], range: date(100)...date(200), in: context)
-        check("valid empty replacement clears only its selected range", container.records.map(\.timestamp).sorted() == [date(99),date(201)])
+        check("valid empty cloud history leaves local samples intact", container.records.map(\.externalID) == before)
         print("\(count-failed)/\(count) stress scenarios passed")
         if failed > 0 { exit(1) }
     }

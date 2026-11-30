@@ -40,7 +40,7 @@ enum HealthKitReader {
         summary.avgHRV = try? await average(
             .heartRateVariabilitySDNN, unit: .secondUnit(with: .milli), start: start, end: end
         )
-        summary.sleepMinutes = try? await sleepMinutes(from: start, to: end)
+        summary.sleepMinutes = try? await dailySleep(start: Calendar.current.startOfDay(for: start), end: end).values.reduce(0, +)
         return summary
     }
 
@@ -65,7 +65,7 @@ enum HealthKitReader {
         )
         async let sleepTask = dailySleep(start: dayStart, end: now)
 
-        let sleepMap = await sleepTask
+        let sleepMap = (try? await sleepTask) ?? [:]
         let stepMap: [Date: Double] = (try? await stepTask) ?? [:]
         let hrMap: [Date: Double] = (try? await hrTask) ?? [:]
         let hrvMap: [Date: Double] = (try? await hrvTask) ?? [:]
@@ -123,26 +123,73 @@ enum HealthKitReader {
         return result
     }
 
-    /// 睡眠按天聚合（查询原始样本手动按天分桶）。
-    private static func dailySleep(start: Date, end: Date) async -> [Date: Double] {
-        let calendar = Calendar.current
-        let predicate = HKQuery.predicateForSamples(withStart: start, end: end)
-        guard let samples = try? await query(HKCategoryType(.sleepAnalysis), predicate: predicate) else {
-            return [:]
+    /// HealthMi 的分期按同一会话的起床日汇总。其他来源没有可核对的会话时按自然日拆分。
+    private static func dailySleep(start: Date, end: Date) async throws -> [Date: Double] {
+        func read(from first: Date) async throws -> [HKCategorySample] {
+            let predicate = HKQuery.predicateForSamples(withStart: first, end: end)
+            return try await query(HKCategoryType(.sleepAnalysis), predicate: predicate).compactMap { $0 as? HKCategorySample }
         }
-        let sleepValues: Set<Int> = [
-            HKCategoryValueSleepAnalysis.asleepUnspecified.rawValue,
-            HKCategoryValueSleepAnalysis.asleepCore.rawValue,
-            HKCategoryValueSleepAnalysis.asleepDeep.rawValue,
-            HKCategoryValueSleepAnalysis.asleepREM.rawValue,
-        ]
-        var map: [Date: Double] = [:]
-        for sample in samples.compactMap({ $0 as? HKCategorySample }) where sleepValues.contains(sample.value) {
-            let day = calendar.startOfDay(for: sample.startDate)
-            let minutes = sample.endDate.timeIntervalSince(sample.startDate) / 60
-            map[day, default: 0] += minutes
+        func session(_ sample: HKCategorySample) -> String? {
+            guard sample.sourceRevision.source == HKSource.default(),
+                  let id = sample.metadata?[HKMetadataKeyExternalUUID] as? String else { return nil }
+            return SleepSampleID.session(id)
         }
-        return map
+        var samples = try await read(from: start)
+        let inBed = HKCategoryValueSleepAnalysis.inBed.rawValue
+        let markers = samples.filter { $0.value == inBed && $0.endDate >= start && $0.endDate <= end && session($0) != nil }
+        // The first visible morning can have entire stages before the query boundary.
+        if let earliest = markers.map(\.startDate).min(), earliest < start { samples = try await read(from: earliest) }
+        var wakes: [String: Date] = [:]
+        for sample in samples where sample.value == inBed {
+            if let id = session(sample) { wakes[id] = max(wakes[id] ?? .distantPast, sample.endDate) }
+        }
+        let asleep = Set([HKCategoryValueSleepAnalysis.asleepUnspecified.rawValue, HKCategoryValueSleepAnalysis.asleepCore.rawValue,
+                          HKCategoryValueSleepAnalysis.asleepDeep.rawValue, HKCategoryValueSleepAnalysis.asleepREM.rawValue])
+        let stages = samples.filter { asleep.contains($0.value) && $0.endDate > $0.startDate }.map {
+            (DateInterval(start: $0.startDate, end: $0.endDate), session($0).flatMap { wakes[$0] })
+        }
+        return sleepTotals(stages, start: start, end: end, calendar: .current)
+    }
+
+    /// Union overlapping time once. A verified wake day takes precedence over
+    /// an ungrouped reading of the same minutes from another source.
+    static func sleepTotals(_ stages: [(DateInterval, Date?)], start: Date, end: Date, calendar: Calendar) -> [Date: Double] {
+        var events: [(time: Date, day: Date?, delta: Int)] = []
+        for (span, wake) in stages {
+            let lower = wake == nil ? max(start, span.start) : span.start
+            let upper = min(span.end, end)
+            guard lower < upper else { continue }
+            let day = wake.map { calendar.startOfDay(for: $0) }
+            events.append((lower, day, 1))
+            events.append((upper, day, -1))
+        }
+        var totals: [Date: Double] = [:]
+        var activeDays: [Date: Int] = [:]
+        var ungrouped = 0
+        var previous: Date?
+        for event in events.sorted(by: { $0.time < $1.time }) {
+            if let first = previous, first < event.time {
+                if let wake = activeDays.keys.min() {
+                    if wake >= calendar.startOfDay(for: start) && wake <= end {
+                        totals[wake, default: 0] += event.time.timeIntervalSince(first) / 60
+                    }
+                } else if ungrouped > 0 {
+                    var point = max(start, first)
+                    while point < event.time {
+                        let day = calendar.dateInterval(of: .day, for: point)!
+                        let cutoff = min(day.end, event.time)
+                        totals[day.start, default: 0] += cutoff.timeIntervalSince(point) / 60
+                        point = cutoff
+                    }
+                }
+            }
+            if let day = event.day {
+                activeDays[day, default: 0] += event.delta
+                if activeDays[day] == 0 { activeDays.removeValue(forKey: day) }
+            } else { ungrouped += event.delta }
+            previous = event.time
+        }
+        return totals
     }
 
     private static func sum(
@@ -163,22 +210,6 @@ enum HealthKitReader {
             for: HKQuantityType(identifier), predicate: predicate, options: .discreteAverage
         )
         return stats.averageQuantity()?.doubleValue(for: unit)
-    }
-
-    /// 睡眠总时长（分钟）= asleepUnspecified / Core / Deep / REM 之和。
-    private static func sleepMinutes(from start: Date, to end: Date) async throws -> Double {
-        let predicate = HKQuery.predicateForSamples(withStart: start, end: end)
-        let samples = try await query(HKCategoryType(.sleepAnalysis), predicate: predicate)
-        let sleepValues: Set<Int> = [
-            HKCategoryValueSleepAnalysis.asleepUnspecified.rawValue,
-            HKCategoryValueSleepAnalysis.asleepCore.rawValue,
-            HKCategoryValueSleepAnalysis.asleepDeep.rawValue,
-            HKCategoryValueSleepAnalysis.asleepREM.rawValue,
-        ]
-        return samples
-            .compactMap { $0 as? HKCategorySample }
-            .filter { sleepValues.contains($0.value) }
-            .reduce(0) { $0 + $1.endDate.timeIntervalSince($1.startDate) / 60 }
     }
 
     // MARK: - 底层查询

@@ -41,7 +41,7 @@ final class TypeMapperTests: XCTestCase {
         )
         XCTAssertEqual(
             sample.metadata?[HKMetadataKeyExternalUUID] as? String,
-            "mi_fitness_resting_hr_\(Int(ts.timeIntervalSince1970))"
+            "mi_fitness_resting_hr_\(Int(ts.timeIntervalSince1970))_\(resting.bpm)"
         )
     }
 
@@ -110,6 +110,78 @@ final class TypeMapperTests: XCTestCase {
             ($0.metadata?[HKMetadataKeyExternalUUID] as? String) == deepUUID
         })
         XCTAssertEqual(deep.value, HKCategoryValueSleepAnalysis.asleepDeep.rawValue)
+    }
+
+    private func night(_ id: String, _ segments: [(Int, Int, MiSleepSegment.Stage)]) -> MiSleepSession {
+        let start = day(2026, 8, 10, hour: 23)
+        return MiSleepSession(sleepId: id, startAt: start, endAt: start.addingTimeInterval(7200),
+                              durationMinutes: 120, timeAsleepMinutes: 120, timeAwakeMinutes: 0,
+                              sleepScore: nil, isNap: false, segments: segments.map { a, b, kind in
+            MiSleepSegment(startAt: start.addingTimeInterval(Double(a)),
+                           endAt: start.addingTimeInterval(Double(b)), stage: kind)
+        })
+    }
+
+    func testSummaryPartialAndFullSleepRevisionsOnlyTouchVerifiedSessionStages() throws {
+        let id = "sensor_a_123"
+        let old = TypeMapper.sleepSamples(night(id, [(0, 3600, .deep), (3600, 7200, .rem)]))
+        let nap = TypeMapper.sleepSamples(night(id + "4", [(0, 1000, .light)]))
+        let existing = old + nap
+        let summary = TypeMapper.sleepSamples(night(id, []))
+        let partial = TypeMapper.sleepSamples(night(id, [(0, 2000, .light)]))
+        for incoming in [summary, partial] {
+            let plan = HealthWriter.replacementPlan(incoming: incoming, existing: existing, refreshExisting: true)
+            XCTAssertTrue(Set(plan.remove.map(\.uuid)).isSubset(of: [old[0].uuid]))
+            XCTAssertTrue(plan.write.allSatisfy { ($0 as? HKCategorySample)?.value == HKCategoryValueSleepAnalysis.inBed.rawValue })
+        }
+        let revision = TypeMapper.sleepSamples(night(id, [(0, 5000, .deep), (5000, 7200, .light)]))
+        let full = HealthWriter.replacementPlan(incoming: revision, existing: existing, refreshExisting: false)
+        XCTAssertEqual(Set(full.remove.map(\.uuid)), Set(old.dropFirst().map(\.uuid)))
+        XCTAssertEqual(Set(full.write.map(\.uuid)), Set(revision.dropFirst().map(\.uuid)))
+        let repeatPlan = HealthWriter.replacementPlan(incoming: revision, existing: nap + revision, refreshExisting: false)
+        XCTAssertTrue(repeatPlan.write.isEmpty && repeatPlan.remove.isEmpty)
+        let recheck = HealthWriter.replacementPlan(incoming: revision, existing: nap + revision, refreshExisting: true)
+        XCTAssertTrue(recheck.write.isEmpty && recheck.remove.isEmpty)
+    }
+
+    func testShortSleepStagesAndDisjointDetailSurviveDuplicateSnapshots() {
+        let complete = night("sensor_1", [(0, 20, .deep), (20, 49, .rem), (49, 79, .awake), (90, 90, .light)])
+        let other = night("sensor_1", [(0, 10, .rem), (100, 115, .light)])
+        let summary = night("sensor_1", [])
+        for rows in [[complete, other, summary], [summary, other, complete]] {
+            let mapped = MiSleepSession.reconciled(rows).flatMap(TypeMapper.sleepSamples)
+            XCTAssertEqual(mapped.dropFirst().map { Int($0.endDate.timeIntervalSince($0.startDate)) }.sorted(), [15, 20, 29, 30])
+        }
+    }
+
+    func testLegacyHeartRateMatchesOnlyTheStoredBPMAndType() throws {
+        let at = day(2026, 8, 10, hour: 6)
+        for kind in [MiHeartRateSample.SampleType.passive, .resting] {
+            let points = try [60, 61].map { bpm in
+                try XCTUnwrap(TypeMapper.heartRateSample(.init(timestamp: at, bpm: bpm, sampleType: kind)))
+            }
+            let prefix = kind == .resting ? "mi_fitness_resting_hr" : "mi_fitness_hr"
+            let legacy = HKQuantitySample(type: points[0].quantityType, quantity: points[0].quantity, start: at, end: at,
+                                          metadata: [HKMetadataKeyExternalUUID: "\(prefix)_\(Int(at.timeIntervalSince1970))"])
+            let first = HealthWriter.replacementPlan(incoming: points, existing: [legacy], refreshExisting: false)
+            XCTAssertEqual(first.write.map(\.uuid), [points[1].uuid])
+            XCTAssertTrue(first.remove.isEmpty)
+            let rerun = HealthWriter.replacementPlan(incoming: points, existing: [legacy, points[1]], refreshExisting: false)
+            XCTAssertTrue(rerun.write.isEmpty && rerun.remove.isEmpty)
+        }
+    }
+
+    func testSleepSummaryCountsOverlapsOnceAndAssignsWholeNightToWakeDay() {
+        let start = day(2026, 8, 10, hour: 23)
+        let midnight = day(2026, 8, 11)
+        let wake = day(2026, 8, 11, hour: 7)
+        let end = day(2026, 8, 12)
+        let full = DateInterval(start: start, end: wake)
+        let duplicate = DateInterval(start: midnight, end: wake)
+        XCTAssertEqual(HealthKitReader.sleepTotals([(full, wake), (duplicate, nil)], start: midnight, end: end, calendar: calendar),
+                       [midnight: 480])
+        XCTAssertEqual(HealthKitReader.sleepTotals([(full, nil), (duplicate, nil)], start: start, end: end, calendar: calendar),
+                       [calendar.startOfDay(for: start): 60, midnight: 420])
     }
 
     func testHRVSample() throws {

@@ -4,6 +4,33 @@ struct MiPage: Sendable {
     let items: [MiItem]
     let hasMore: Bool
     let nextKey: String?
+
+    /// A missing terminal flag is permitted only if there is no continuation.
+    /// Never interpret a malformed row list or an unknown flag as an empty page.
+    static func decode(result: [String: Any], listKey: String,
+                       makeItem: ([String: Any]) throws -> MiItem) throws -> MiPage {
+        guard let rows = result[listKey] as? [[String: Any]] else {
+            throw MiAPIError.invalidResponse("缺少有效的 \(listKey) 数组")
+        }
+        let cursor: String?
+        switch result["next_key"] {
+        case nil, is NSNull: cursor = nil
+        case let s as String:
+            cursor = s.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : s
+        case let n as NSNumber where MiJSON.controlInteger(n) != nil:
+            cursor = n.stringValue
+        default: throw MiAPIError.invalidResponse("分页游标格式异常")
+        }
+        let more: Bool
+        switch result["has_more"] {
+        case nil where cursor == nil: more = false
+        case let n as NSNumber where n == 0 || n == 1: more = n == 1
+        case let s as String where ["0", "1", "false", "true"].contains(s): more = s == "true" || s == "1"
+        default: throw MiAPIError.invalidResponse("分页结束标记缺失或无法识别")
+        }
+        guard !more || cursor != nil else { throw MiAPIError.invalidResponse("仍有后续页但缺少游标") }
+        return MiPage(items: try rows.map(makeItem), hasMore: more, nextKey: cursor)
+    }
 }
 
 /// 数据和运动接口共用同一保护；200 是每次查询的页数上限，不是天数。

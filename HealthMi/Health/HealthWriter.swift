@@ -121,33 +121,105 @@ actor HealthWriter {
     /// 普通样本回填：先保存新数据，再删除本次查询捕获的旧对象。
     /// 不按 externalID 在保存后重查，否则会把相同 externalID 的新样本一并删除。
     /// 这不是原子事务：清理失败/进程中断可能暂留重复，重跑同范围回填可再次清理。
+    @discardableResult
     func replace(_ batch: [HKObject], ofType type: HKSampleType, start: Date, end: Date,
-                 selectedRange: ClosedRange<Date>? = nil) async throws {
+                 refreshExisting: Bool = true) async throws -> Int {
         try Task.checkCancellation()
-        guard !batch.isEmpty else { return }
+        guard !batch.isEmpty else { return 0 }
         let predicate = NSCompoundPredicate(andPredicateWithSubpredicates: [
             HKQuery.predicateForSamples(withStart: start, end: end),
             HKQuery.predicateForObjects(withMetadataKey: HKMetadataKeyExternalUUID),
             HKQuery.predicateForObjects(from: HKSource.default()),
         ])
         let candidates = try await queryPage(type: type, predicate: predicate, anchor: nil, limit: HKObjectQueryNoLimit)
-        let ids = Set(batch.compactMap { $0.metadata?[HKMetadataKeyExternalUUID] as? String })
-        let sleepSessions = ids.filter { $0.hasPrefix("mi_fitness_sleep_") && $0.hasSuffix("_inBed") }
-            .map { String($0.dropLast("_inBed".count)) + "_" }
-        let previous = candidates.filter { sample in
-            let id = sample.metadata?[HKMetadataKeyExternalUUID] as? String ?? ""
-            // 扩大的睡眠查重窗口不能误删旁边日期的另一段睡眠。
-            if ids.contains(id) || sleepSessions.contains(where: { id.hasPrefix($0) }) { return true }
-            let range = selectedRange ?? start...end
-            return sample.startDate >= range.lowerBound && sample.endDate < range.upperBound.addingTimeInterval(1)
-        }
+        let plan = Self.replacementPlan(incoming: batch.compactMap { $0 as? HKSample }, existing: candidates,
+                                        refreshExisting: refreshExisting)
         try Task.checkCancellation()
-        try await store.save(batch)
+        if !plan.write.isEmpty { try await store.save(plan.write) }
         try Task.checkCancellation()
         // 保存失败时不会进入删除；删除失败则上抛，不返回成功游标。
-        if !previous.isEmpty {
-            try await store.delete(previous)
+        if !plan.remove.isEmpty { try await store.delete(plan.remove) }
+        return plan.write.count
+    }
+
+    /// The query above supplies only samples written by this app. Omission from
+    /// a cloud page is never evidence for deleting a different record or nap.
+    static func replacementPlan(incoming: [HKSample], existing: [HKSample], refreshExisting: Bool)
+        -> (write: [HKSample], remove: [HKSample]) {
+        var write: [HKSample] = []
+        var remove: [HKSample] = []
+        let byID = Dictionary(grouping: existing, by: identity)
+        let oldSessions = Dictionary(grouping: existing, by: { SleepSampleID.session(identity($0)) })
+        let newSessions = Dictionary(grouping: incoming, by: { SleepSampleID.session(identity($0)) })
+        for (session, samples) in newSessions {
+            let old = oldSessions[session] ?? []
+            let oldStages = session == nil ? [] : old.filter { !identity($0).hasSuffix("_inBed") }
+            let stages = session == nil ? [] : samples.filter { !identity($0).hasSuffix("_inBed") }
+            let oldCoverage = coverage(oldStages)
+            let newCoverage = coverage(stages)
+            let completeRevision = !stages.isEmpty && oldCoverage.allSatisfy { span in
+                intersecting(span, in: newCoverage).map { $0.start <= span.start && $0.end >= span.end } ?? false
+            }
+            if completeRevision {
+                let ids = Set(stages.map(identity))
+                remove += oldStages.filter { !ids.contains(identity($0)) }
+            }
+            for sample in samples {
+                let id = identity(sample)
+                let matches = byID[id] ?? []
+                let same = matches.first { $0.startDate == sample.startDate && $0.endDate == sample.endDate }
+                if session != nil && !completeRevision {
+                    if id.hasSuffix("_inBed") {
+                        // An incomplete revision cannot shorten a known session.
+                        if matches.contains(where: { $0.startDate < sample.startDate || $0.endDate > sample.endDate }) { continue }
+                    } else if matches.contains(where: { $0.startDate != sample.startDate || $0.endDate != sample.endDate }) ||
+                                (same == nil && intersecting(DateInterval(start: sample.startDate, end: sample.endDate), in: oldCoverage) != nil) {
+                        // Preserve stored detail until the new stages cover it.
+                        continue
+                    }
+                }
+                let immutableDetail = session != nil || id.hasPrefix("mi_fitness_hr_") || id.hasPrefix("mi_fitness_resting_hr_")
+                if let same, !refreshExisting || immutableDetail {
+                    remove += matches.filter { $0.uuid != same.uuid }
+                } else {
+                    write.append(sample)
+                    remove += matches
+                }
+            }
         }
+        return (write, remove)
+    }
+
+    private static func identity(_ sample: HKSample) -> String {
+        let id = sample.metadata?[HKMetadataKeyExternalUUID] as? String ?? ""
+        // 1.3.0 used only the second as its ordinary heart-rate ID. Compare its
+        // actual stored reading so an upgrade neither duplicates it nor hides a distinct one.
+        let second = Int(sample.startDate.timeIntervalSince1970)
+        if (id == "mi_fitness_hr_\(second)" || id == "mi_fitness_resting_hr_\(second)"), let hr = sample as? HKQuantitySample {
+            let value = hr.quantity.doubleValue(for: .count().unitDivided(by: .minute()))
+            if let bpm = Int(exactly: value) { return "\(id)_\(bpm)" }
+        }
+        return id
+    }
+
+    private static func coverage(_ samples: [HKSample]) -> [DateInterval] {
+        var spans: [DateInterval] = []
+        for sample in samples.sorted(by: { $0.startDate < $1.startDate }) where sample.endDate > sample.startDate {
+            if let last = spans.last, sample.startDate <= last.end {
+                spans[spans.count - 1].end = max(last.end, sample.endDate)
+            } else { spans.append(DateInterval(start: sample.startDate, end: sample.endDate)) }
+        }
+        return spans
+    }
+
+    private static func intersecting(_ interval: DateInterval, in spans: [DateInterval]) -> DateInterval? {
+        var lower = 0
+        var upper = spans.count
+        while lower < upper {
+            let mid = lower + (upper - lower) / 2
+            if spans[mid].end <= interval.start { lower = mid + 1 } else { upper = mid }
+        }
+        return lower < spans.count && spans[lower].start < interval.end ? spans[lower] : nil
     }
 
     /// 运动回填也先保存，再删除已捕获的旧对象，避免删除后保存失败造成丢失。
@@ -161,7 +233,17 @@ actor HealthWriter {
         let workouts = try await queryPage(type: HKObjectType.workoutType(), predicate: predicate, anchor: nil, limit: HKObjectQueryNoLimit)
         let heartRates = try await queryPage(type: HKQuantityType(.heartRate), predicate: predicate, anchor: nil, limit: HKObjectQueryNoLimit)
         try Task.checkCancellation()
-        _ = try await saveWorkout(draft)
+        var revision = draft
+        for case let sample as HKQuantitySample in heartRates {
+            let reading = sample.quantity.doubleValue(for: .count().unitDivided(by: .minute()))
+            guard let bpm = Int(exactly: reading), bpm > 0 else { continue }
+            switch identity(sample) {
+            case "\(draft.externalUUID)_avg_hr" where (revision.avgHeartRateBpm ?? 0) <= 0: revision.avgHeartRateBpm = bpm
+            case "\(draft.externalUUID)_max_hr" where (revision.maxHeartRateBpm ?? 0) <= 0: revision.maxHeartRateBpm = bpm
+            default: break
+            }
+        }
+        _ = try await saveWorkout(revision)
         try Task.checkCancellation()
         let previous = workouts + heartRates
         if !previous.isEmpty { try await store.delete(previous) }

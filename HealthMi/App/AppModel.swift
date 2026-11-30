@@ -68,6 +68,9 @@ final class AppModel {
     private var engineRegion = MiRegion.current
     private var activeTask: Task<SyncRunResult, Never>?
     private var backgroundRun = false
+    private static let lastBackgroundTypeKey = "last_attempted_background_type"
+    private var mappedThisRun = 0
+    private var writtenThisRun = 0
     var automaticSyncEnabled = UserDefaults.standard.bool(forKey: "automatic_sync_enabled")
     var lastSuccessfulSyncAt = UserDefaults.standard.object(forKey: "last_successful_sync_at") as? Date
     var lastSyncFailure = UserDefaults.standard.string(forKey: "last_sync_failure")
@@ -214,6 +217,8 @@ final class AppModel {
         backgroundRun = isBackground
         lastError = nil
         backfillCompletedSegments = 0
+        mappedThisRun = 0
+        writtenThisRun = 0
         backfillCurrentRange = nil
         let task = Task { await self.performSync(modelContext: modelContext, forceBackfill: forceBackfill,
                                                  isBackground: isBackground, range: range,
@@ -249,14 +254,19 @@ final class AppModel {
                 try SyncDateRange(start: $0.start, end: $0.end, timeZone: $0.timeZone, now: startedAt)
             } ?? (forceBackfill ? SyncDateRange.recent(days: backfillDays, timeZone: region.timeZone, now: startedAt) : nil)
             let enabled = SyncDataType.allCases.filter { enabledTypes.contains($0) }
-            let types = enabled.filter {
+            var types = enabled.filter {
                 !isBackground || SyncStateStore.state(for: $0, in: modelContext)?.lastSyncedEnd != nil
             }
             if isBackground && types.count < enabled.count {
                 result = .deferred
-                lastError = AppError.needsInitialSync.localizedDescription
+                let missing = enabled.filter { !types.contains($0) }.map(\.displayName).joined(separator: "、")
+                lastError = "\(missing)尚未建立游标，请在前台同步一次。"
             }
             guard !types.isEmpty else { throw AppError.needsInitialSync }
+            if isBackground, let last = UserDefaults.standard.string(forKey: Self.lastBackgroundTypeKey),
+               let index = types.firstIndex(where: { $0.rawValue == last }) {
+                types = Array(types[(index + 1)...]) + Array(types[...index])
+            }
             totalSyncCount = types.count
             currentSyncIndex = 0
 
@@ -274,7 +284,7 @@ final class AppModel {
             if engine == nil { engine = SyncEngine(); connected = false }
             guard let engine else { throw AppError.noCredentials }
             runEngine = engine
-            await engine.beginRun(background: isBackground)
+            await engine.beginRun(background: isBackground, incremental: !forceBackfill)
             try await ensureEngine()
             try Task.checkCancellation()
             // Keep all types for a month together so sleep / breathing / HRV can
@@ -302,6 +312,7 @@ final class AppModel {
                 do {
                     try Task.checkCancellation()
                     if isBackground && !HealthKitManager.protectedDataAvailable { throw AppError.protectedDataUnavailable }
+                    if isBackground { UserDefaults.standard.set(type.rawValue, forKey: Self.lastBackgroundTypeKey) }
                     let outcome: SyncOutcome
                     if let backfillStore, let part = item.range {
                         outcome = try await syncBackfill(type: type, range: part, scope: backfillScope,
@@ -323,6 +334,9 @@ final class AppModel {
                     // 历史重写完全独立于日常游标，既不提前也不回退，首次回填也不创建游标。
                     if !forceBackfill {
                         try SyncStateStore.record(type: type, highWater: outcome.highWater, added: outcome.added, in: modelContext)
+                        mappedThisRun += outcome.fetched
+                        writtenThisRun += outcome.added
+                        SyncLogStore.append(type: type, fetched: outcome.fetched, added: outcome.added, success: true, in: modelContext)
                     }
                     let previous = runOutcomes[type]
                     let total = SyncOutcome(type: type, fetched: (previous?.fetched ?? 0) + outcome.fetched,
@@ -330,7 +344,6 @@ final class AppModel {
                     runOutcomes[type] = total
                     outcomes[type] = total
                     messages[type] = "\(type.displayName) +\(total.added)"
-                    SyncLogStore.append(type: type, fetched: outcome.fetched, added: outcome.added, success: true, in: modelContext)
                 } catch {
                     let failure = error as? BackfillFailure
                     let cause = failure?.underlying ?? error
@@ -377,7 +390,9 @@ final class AppModel {
         }
         let counts = await runEngine?.requestCounts() ?? RequestCounts()
         let metric = SyncRunMetric(startedAt: startedAt, durationSeconds: max(0, ProcessInfo.processInfo.systemUptime - uptime),
-                                   background: isBackground, backfill: forceBackfill, result: result, counts: counts)
+                                   background: isBackground, backfill: forceBackfill, result: result, counts: counts,
+                                   mapped: mappedThisRun, written: writtenThisRun,
+                                   completedSegments: forceBackfill ? backfillCompletedSegments : nil, reason: lastError)
         lastRunMetric = metric
         SyncMetricsStore.append(metric)
         // 后台绝不为 UI 刷趋势/统计，也不弹健康授权；失败原因保留到下次打开 App。
@@ -392,6 +407,7 @@ final class AppModel {
                               modelContext: ModelContext, now: Date) async throws -> SyncOutcome {
         var fetched = 0
         var added = 0
+        var pending: SyncOutcome?
         try await BackfillRunner.run(range: range, type: type, scope: scope, store: store, now: now) { part in
             self.backfillCurrentRange = "\(type.displayName) · \(part.label)"
             let outcome: SyncOutcome
@@ -406,10 +422,16 @@ final class AppModel {
                                                 forceBackfill: true, range: part, now: now)
             }
             try Task.checkCancellation()
+            pending = outcome
+        } completed: { _ in
+            guard let outcome = pending else { return }
+            pending = nil
             fetched += outcome.fetched
             added += outcome.added
-        } completed: { _ in
+            self.mappedThisRun += outcome.fetched
+            self.writtenThisRun += outcome.added
             self.backfillCompletedSegments += 1
+            SyncLogStore.append(type: type, fetched: outcome.fetched, added: outcome.added, success: true, in: modelContext)
         }
         return SyncOutcome(type: type, fetched: fetched, added: added, highWater: now)
     }

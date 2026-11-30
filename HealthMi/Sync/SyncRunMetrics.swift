@@ -5,15 +5,16 @@ struct RequestCounts: Codable, Equatable, Sendable {
     var requests = 0
     var retries = 0
     var pages = 0
+    var rawRows: Int? = nil // nil in runs saved by 1.3.0
 }
 
 final class RequestMetrics: @unchecked Sendable {
     private let lock = NSLock()
-    private var counts = RequestCounts()
+    private var counts = RequestCounts(rawRows: 0)
     func request() { lock.withLock { counts.requests += 1 } }
     func retry() { lock.withLock { counts.retries += 1 } }
-    func page() { lock.withLock { counts.pages += 1 } }
-    func reset() { lock.withLock { counts = RequestCounts() } }
+    func page(rows: Int) { lock.withLock { counts.pages += 1; counts.rawRows = (counts.rawRows ?? 0) + rows } }
+    func reset() { lock.withLock { counts = RequestCounts(rawRows: 0) } }
     var snapshot: RequestCounts { lock.withLock { counts } }
 }
 
@@ -40,6 +41,10 @@ struct SyncRunMetric: Codable, Identifiable, Sendable {
     let backfill: Bool
     let result: SyncRunResult
     let counts: RequestCounts
+    var mapped: Int?
+    var written: Int?
+    var completedSegments: Int?
+    var reason: String?
 }
 
 /// 不改变 SwiftData schema；旧版本的游标、压力记录及日志保持兼容。

@@ -1,4 +1,5 @@
 import Foundation
+import CoreFoundation
 
 // MARK: - 解析中间类型（actor 边界内安全传递）
 
@@ -57,11 +58,61 @@ struct MiSleepSession: Sendable, Identifiable, Hashable {
     let segments: [MiSleepSegment]
     var id: String { "mi_fitness_sleep_\(sleepId)" }
 
+    /// Multiple cloud rows can describe the same session. Start with the snapshot
+    /// with the most covered seconds, then fill disjoint gaps from the other rows.
+    static func reconciled(_ sessions: [Self]) -> [Self] {
+        Dictionary(grouping: sessions.filter { $0.endAt > $0.startAt }, by: \.sleepId).values.map { rows in
+            guard rows.count > 1 else { return rows[0] }
+            func coverage(_ session: Self) -> TimeInterval {
+                var end = Date.distantPast
+                var seconds: TimeInterval = 0
+                for stage in session.segments.sorted(by: { $0.startAt < $1.startAt }) {
+                    seconds += max(0, stage.endAt.timeIntervalSince(max(end, stage.startAt)))
+                    end = max(end, stage.endAt)
+                }
+                return seconds
+            }
+            let ranked = rows.enumerated().map { (index: $0.offset, row: $0.element, seconds: coverage($0.element)) }
+                .sorted { a, b in
+                    if a.seconds != b.seconds { return a.seconds > b.seconds }
+                    if a.row.endAt != b.row.endAt { return a.row.endAt > b.row.endAt }
+                    return a.index > b.index
+                }
+            let best = ranked[0].row
+            var stages = best.segments
+            for other in ranked.dropFirst() {
+                let known = stages.sorted { $0.startAt < $1.startAt }
+                var index = 0
+                for stage in other.row.segments.sorted(by: { $0.startAt < $1.startAt })
+                    where stage.startAt >= best.startAt && stage.endAt <= best.endAt {
+                    while index < known.count && known[index].endAt <= stage.startAt { index += 1 }
+                    if index == known.count || known[index].startAt >= stage.endAt { stages.append(stage) }
+                }
+            }
+            return Self(sleepId: best.sleepId, startAt: best.startAt, endAt: best.endAt,
+                        durationMinutes: best.durationMinutes, timeAsleepMinutes: best.timeAsleepMinutes,
+                        timeAwakeMinutes: best.timeAwakeMinutes, sleepScore: best.sleepScore, isNap: best.isNap,
+                        segments: stages)
+        }.sorted { $0.startAt == $1.startAt ? $0.sleepId < $1.sleepId : $0.startAt < $1.startAt }
+    }
+
     /// 各分期累计分钟数（与 Python `stages` 聚合一致）。
     var stageSummary: [MiSleepSegment.Stage: Int] {
         Dictionary(grouping: segments, by: \.stage).mapValues { segs in
             segs.reduce(0) { $0 + $1.minutes }
         }
+    }
+}
+
+/// Match the entire session ID, including sensors whose names contain underscores.
+enum SleepSampleID {
+    static func session(_ id: String) -> String? {
+        guard id.hasPrefix("mi_fitness_sleep_"), let last = id.lastIndex(of: "_") else { return nil }
+        let suffix = id[id.index(after: last)...]
+        if suffix == "inBed" { return String(id[..<last]) }
+        guard Int(suffix) != nil, let stage = id[..<last].lastIndex(of: "_"),
+              MiSleepSegment.Stage(rawValue: String(id[id.index(after: stage)..<last])) != nil else { return nil }
+        return String(id[..<stage])
     }
 }
 
@@ -145,15 +196,22 @@ enum MiJSON {
     }
 
     static func int(_ value: Any?) -> Int? {
-        if let n = value as? NSNumber { return n.intValue }
-        if let s = value as? String { return Int(Double(s) ?? 0) }
-        return nil
+        guard let number = double(value), abs(number) <= 9_007_199_254_740_991 else { return nil }
+        return Int(number)
     }
 
     static func double(_ value: Any?) -> Double? {
-        if let n = value as? NSNumber { return n.doubleValue }
-        if let s = value as? String { return Double(s) }
-        return nil
+        let number = (value as? NSNumber)?.doubleValue ?? (value as? String).flatMap(Double.init)
+        return number.flatMap { $0.isFinite ? $0 : nil }
+    }
+
+    /// Control fields (status and numeric cursors) cannot default to success.
+    static func controlInteger(_ value: Any?) -> Int? {
+        if let n = value as? NSNumber {
+            guard CFGetTypeID(n) != CFBooleanGetTypeID() else { return nil }
+            return Int(n.stringValue)
+        }
+        return (value as? String).flatMap(Int.init)
     }
 
     static func bool(_ value: Any?) -> Bool? {

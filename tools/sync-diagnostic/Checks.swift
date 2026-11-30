@@ -39,11 +39,11 @@ enum Checks {
             ["start_time": t + 400, "end_time": t + 390, "state": 3]]
         let sleep = SleepReport([session(stages)], day: day)
         try verify(sleep.rawStages == 4 && sleep.parsedStages == 3 && sleep.shortStages == 1 &&
-                   sleep.mappedStages == 2 && sleep.uniqueStages == 2, "真实解析和映射区分非法片段、29 秒和 30 秒")
+                   sleep.mappedStages == 3 && sleep.uniqueStages == 3, "真实解析和映射区分非法片段、29 秒和 30 秒")
         try verify(sleep.crossMidnight == 1 && sleep.wakeDay == 1 && sleep.asleepStartingEarlier == 1 &&
-                   sleep.asleepStartingOnDay == 0, "跨午夜会话与按开始日展示")
+                   sleep.asleepStartingOnDay == 1, "跨午夜会话与按开始日展示")
         let duplicate = SleepReport([session(stages), session([["start_time": t - 3600, "end_time": t + 400, "state": 2]])], day: day)
-        try verify(duplicate.stageIDRevisions == 1 && duplicate.uniqueStages == 2, "同批睡眠修订和重叠去重")
+        try verify(duplicate.stageIDRevisions == 1 && duplicate.uniqueStages == 1, "完整修订覆盖较早快照时不混写相互冲突的分期")
         let summary = SleepReport([raw(["bedtime": t, "wake_up_time": t + 60], at: t + 60), raw([:], at: t),
                                    raw(["bedtime": t - 7200, "wake_up_time": t - 4000], at: t - 4000)], day: day)
         try verify(summary.onlyInBed == 1 && summary.missingList == 1 && summary.unparsed == 1 && summary.otherDays == 1,
@@ -52,10 +52,18 @@ enum Checks {
                    "摘要区分仅卧床和云端零条")
         let pulse = PulseReport([raw(["bpm": 60], at: t), raw(["bpm": 61], at: t), raw(["bpm": 0], at: t+1),
                                  raw(["items": []], at: t+5), raw(["bpm": 65], at: t-1)], resting: false, day: day)
-        try verify(pulse.rows == 5 && pulse.mapped == 3 && pulse.outside == 1 && pulse.unique == 1 &&
+        try verify(pulse.rows == 5 && pulse.mapped == 3 && pulse.outside == 1 && pulse.unique == 2 &&
                    pulse.different == 1 && pulse.nestedWithoutBPM == 1, "同秒不同心率、区域日期范围和不匹配的数据结构")
-        try verify(pulse.finding.contains("合并"), "摘要指出确实发生的同秒去重")
+        try verify(pulse.finding.contains("保留"), "摘要指出确实发生的同秒去重")
         let resting = PulseReport([raw(["bpm": 55, "date_time": t], at: t-1)], resting: true, day: day)
+        let original = raw(["bpm": 66, "type": 0], at: t)
+        let identical = raw(["type": 0, "bpm": 66], at: t)
+        let different = raw(["type": 0, "bpm": 67], at: t)
+        let comparison = WindowComparison(wide: [original, original], narrow: [identical, different, raw([:])],
+                                          window: day.start..<day.end)
+        try verify(comparison.wideInWindow == comparison.narrowInWindow && comparison.onlyWide == 1 &&
+                   comparison.onlyNarrow == 1 && comparison.narrowWithoutTime == 1,
+                   "同日两侧条数相等时仍能区分不同内容、重复次数及无法归日的条目")
         try verify(resting.unique == 1 && Set(resting.expected.keys).isDisjoint(with: pulse.expected.keys), "静息心率独立类型和时间字段")
         let empty = try PageDecoder.decode(["code": 0, "result": ["data_list": []]])
         try verify(empty.items.isEmpty && !empty.hasMore, "明确的空响应")

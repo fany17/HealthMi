@@ -10,6 +10,7 @@ final class ExportComparison: NSObject, XMLParserDelegate {
     private let date = DateFormatter()
     private var key: QueryKey?
     private var endDate: String?
+    private var heartValue: Int?
     private var matched: [QueryKey: Set<String>] = [:]
     private var revised: [QueryKey: Set<String>] = [:]
     private var seenSource = false
@@ -42,6 +43,7 @@ final class ExportComparison: NSObject, XMLParserDelegate {
         if element == "Record" {
             key = nil
             endDate = nil
+            heartValue = nil
             guard attributes["sourceName"] == "HealthMi" else { return }
             switch attributes["type"] {
             case "HKCategoryTypeIdentifierSleepAnalysis": key = .sleep
@@ -51,8 +53,13 @@ final class ExportComparison: NSObject, XMLParserDelegate {
             }
             seenSource = true
             endDate = attributes["endDate"]
+            if key == .pulse || key == .resting, let text = attributes["value"], let value = Double(text) {
+                heartValue = Int(exactly: value)
+            }
         } else if element == "MetadataEntry", let key, attributes["key"] == "HKExternalUUID",
-                  let id = attributes["value"], let wanted = expected[key]?[id] {
+                  let legacy = attributes["value"] {
+            let id = expected[key]?[legacy] != nil ? legacy : heartValue.map { legacy + "_" + String($0) } ?? legacy
+            guard let wanted = expected[key]?[id] else { return }
             matched[key, default: []].insert(id)
             if let endDate, let actual = date.date(from: endDate), abs(actual.timeIntervalSince(wanted)) >= 1 {
                 revised[key, default: []].insert(id)

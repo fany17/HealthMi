@@ -9,7 +9,7 @@ final class FixtureProtocol: URLProtocol {
 
     enum PullCase: String, CaseIterable {
         case empty = "service"
-        case records, missingList, malformedList, invalidMore, failedSecondPage
+        case records, missingList, malformedList, invalidMore, failedSecondPage, denseMonth
 
         var cookie: String { "serviceToken=fixture-\(rawValue)" }
     }
@@ -27,13 +27,14 @@ final class FixtureProtocol: URLProtocol {
                 try replyToLogin(path: url.path, query: url.query)
                 return
             }
-            guard url.host == "hlth.io.mi.com", url.path == "/app/v1/data/get_fitness_data_by_time",
+            guard url.host == "hlth.io.mi.com", ["/app/v1/data/get_fitness_data_by_time", "/app/v1/data/get_sport_records_by_time"].contains(url.path),
                   request.httpMethod == "POST",
                   let cookie = request.value(forHTTPHeaderField: "Cookie"),
                   let scenario = PullCase.allCases.first(where: { $0.cookie == cookie })
             else { throw FixtureError.unexpectedRequest }
             let (query, key) = try decodeRequest(path: url.path)
-            let result = try makePage(query, scenario: scenario)
+            var result = try makePage(query, scenario: scenario)
+            if url.path.hasSuffix("get_sport_records_by_time") { result["sport_records"] = result.removeValue(forKey: "data_list") }
             let plain = try JSONSerialization.data(withJSONObject: ["code": 0, "result": result])
             reply(200, [:], Data(MiCrypto.rc4Crypt(key: key, payload: Array(plain))).base64EncodedData())
         } catch { client?.urlProtocol(self, didFailWithError: error) }
@@ -107,6 +108,8 @@ final class FixtureProtocol: URLProtocol {
         } else { offset = 0 }
 
         switch scenario {
+        case .denseMonth where end - start >= 7 * 86400:
+            return ["data_list": [], "has_more": true, "next_key": "fixture-\(offset + 1)"]
         case .empty:
             if kind == "sleep" && offset == 0 {
                 return ["data_list": [], "has_more": true, "next_key": "fixture-2"]
@@ -141,7 +144,7 @@ final class FixtureProtocol: URLProtocol {
                     "bedtime": start, "wake_up_time": end, "items": segments
                 ]])
             }
-        case "heart_rate", "resting_heart_rate":
+        case "heart_rate", "resting_heart_rate", "sport":
             return [firstSecond - 1, firstSecond, targetDay, targetDay + 3_600, afterLastDay - 1, afterLastDay].map { time in
                 (time, ["time": time, "value": ["bpm": 61, "date_time": time]])
             }

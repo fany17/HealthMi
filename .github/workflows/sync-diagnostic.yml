@@ -2,8 +2,14 @@ name: Mac read-only sync diagnostic
 on:
   workflow_dispatch:
   push:
-    branches: [codex/readonly-sync-diagnostic]
-    paths: ['tools/sync-diagnostic/**', '.github/workflows/sync-diagnostic.yml']
+    branches: [main, 'codex/**']
+    paths:
+      - 'tools/sync-diagnostic/**'
+      - 'HealthMi/MiFitness/**'
+      - 'HealthMi/Health/TypeMapper.swift'
+      - 'HealthMi/Sync/**'
+      - 'HealthMi/Support/AppLog.swift'
+      - '.github/workflows/sync-diagnostic.yml'
 permissions:
   contents: read
 jobs:

@@ -246,6 +246,21 @@ import Foundation
                 && context.states[.heartRate]?.lastSyncedEnd == old && context.states[.sleep]?.lastSyncedEnd == old
                 && Fixture.summaryReads == 0 && model.lastSyncFailure != nil
         }
+        await check("a cancelled heart-rate query lets sleep run first after a background relaunch") {
+            let first = AppModel()
+            first.enabledTypes = [.heartRate, .sleep]
+            let context = ModelContext()
+            let old = Fixture.clock.addingTimeInterval(-86400)
+            for type in first.enabledTypes { context.states[type] = SyncState(lastSyncedEnd: old) }
+            Fixture.errorForCall = { $0.type == .heartRate ? CancellationError() : nil }
+            let interrupted = await first.syncAll(modelContext: context, isBackground: true)
+            let next = AppModel()
+            next.enabledTypes = first.enabledTypes
+            let resumed = await next.syncAll(modelContext: context, isBackground: true)
+            return interrupted == .cancelled && resumed == .cancelled && Fixture.calls.map(\.type) == [.heartRate, .sleep, .heartRate]
+                && context.states[.heartRate]?.lastSyncedEnd == old && context.states[.sleep]?.lastSyncedEnd != old
+                && next.lastRunMetric?.reason != nil
+        }
         await check("expired credentials stop later types and require foreground login") {
             Fixture.syncError = MiAPIError.api(code: 70016, message: "synthetic-secret-must-not-be-logged")
             let model = AppModel()

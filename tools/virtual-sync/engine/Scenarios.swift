@@ -30,6 +30,39 @@ import Foundation
         _ = try await engine.sync(type: .sleep, highWater: noon, backfillDays: 7)
         check("repeating incremental sync remains idempotent", store.samples.count == 1)
 
+        let detailedStore = VirtualStore()
+        let detailedWriter = HealthWriter(store: detailedStore)
+        let savedHR = HKQuantitySample(id: "workout_a_avg_hr", type: .init(.heartRate), start: morning)
+        savedHR.quantity.value = 78
+        detailedStore.samples = [savedHR]
+        try await detailedWriter.replaceWorkout(.init(externalUUID: "workout_a", maxHeartRateBpm: 110))
+        check("sparse workout revision keeps previously saved average HR and accepts new maximum",
+              detailedStore.lastWorkout?.avgHeartRateBpm == 78 && detailedStore.lastWorkout?.maxHeartRateBpm == 110)
+        let sleepType = HKSampleType(.sleepAnalysis)
+        func sample(_ suffix: String, _ start: Double, _ end: Double, owned: Bool = true) -> HKSample {
+            HKSample(id: "mi_fitness_sleep_sensor_a_" + suffix, type: sleepType,
+                     start: morning.addingTimeInterval(start), end: morning.addingTimeInterval(end), owned: owned)
+        }
+        let originalStage = sample("1_deep_1", 0, 120)
+        let nap = sample("10_deep_1", 0, 120)
+        let foreignStage = sample("1_deep_1", 0, 120, owned: false)
+        detailedStore.samples = [originalStage, nap, foreignStage]
+        let marker = sample("1_inBed", 0, 150)
+        let end = morning.addingTimeInterval(150)
+        _ = try await detailedWriter.replace([marker], ofType: sleepType, start: morning, end: end)
+        check("summary-only recheck keeps old staged sleep, omitted nap and foreign source",
+              Set(detailedStore.samples.map(\.uuid)) == [originalStage.uuid, nap.uuid, foreignStage.uuid, marker.uuid])
+        let short = sample("1_rem_1", 0, 30)
+        let extra = sample("1_light_2", 120, 150)
+        _ = try await detailedWriter.replace([short, extra], ofType: sleepType, start: morning, end: end, refreshExisting: false)
+        check("partial revision adds disjoint detail and preserves known overlapping detail",
+              Set(detailedStore.samples.map(\.uuid)) == [originalStage.uuid, nap.uuid, foreignStage.uuid, marker.uuid, extra.uuid])
+        let full = sample("1_rem_1", 0, 150)
+        _ = try await detailedWriter.replace([full], ofType: sleepType, start: morning, end: end, refreshExisting: false)
+        let repeated = try await detailedWriter.replace([full], ofType: sleepType, start: morning, end: end, refreshExisting: false)
+        check("complete reclassification removes only that session's superseded stages and is idempotent",
+              repeated == 0 && Set(detailedStore.samples.map(\.uuid)) == [nap.uuid, foreignStage.uuid, marker.uuid, full.uuid])
+
         let boundary = Int(today.timeIntervalSince1970) - 86400
         let crossingPayload = try JSONSerialization.data(withJSONObject: [
             "bedtime": boundary - 7200, "wake_up_time": boundary + 3600,

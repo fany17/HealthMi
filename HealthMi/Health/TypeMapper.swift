@@ -48,8 +48,8 @@ enum TypeMapper {
         guard sample.bpm > 0 else { return nil }
         let identifier: HKQuantityTypeIdentifier = sample.sampleType == .resting ? .restingHeartRate : .heartRate
         let uuid = sample.sampleType == .resting
-            ? "mi_fitness_resting_hr_\(Int(sample.timestamp.timeIntervalSince1970))"
-            : "mi_fitness_hr_\(Int(sample.timestamp.timeIntervalSince1970))"
+            ? "mi_fitness_resting_hr_\(Int(sample.timestamp.timeIntervalSince1970))_\(sample.bpm)"
+            : "mi_fitness_hr_\(Int(sample.timestamp.timeIntervalSince1970))_\(sample.bpm)"
         return quantity(
             identifier, unit: .count().unitDivided(by: .minute()),
             value: Double(sample.bpm),
@@ -150,7 +150,7 @@ enum TypeMapper {
             .inBed, start: base, end: end,
             uuid: "mi_fitness_sleep_\(session.sleepId)_inBed"
         ))
-        for segment in session.segments where segment.minutes > 0 {
+        for segment in session.segments where segment.endAt > segment.startAt {
             samples.append(category(
                 stageValue(segment.stage), start: segment.startAt, end: segment.endAt,
                 uuid: "mi_fitness_sleep_\(session.sleepId)_\(segment.stage.rawValue)_\(Int(segment.startAt.timeIntervalSince1970))"
@@ -180,8 +180,8 @@ enum TypeMapper {
         let activityType: HKWorkoutActivityType
         let start: Date
         let end: Date
-        let avgHeartRateBpm: Int?
-        let maxHeartRateBpm: Int?
+        var avgHeartRateBpm: Int?
+        var maxHeartRateBpm: Int?
     }
 
     static func workoutDraft(_ workout: MiWorkout) -> WorkoutDraft? {

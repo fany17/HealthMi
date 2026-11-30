@@ -75,7 +75,7 @@ final class SyncStateStoreTests: XCTestCase {
         XCTAssertEqual(records.first { $0.externalID == after.id }?.stressScore, 30)
     }
 
-    func testEmptyStressBackfillClearsOnlyRequestedRange() throws {
+    func testEmptyStressBackfillPreservesHistory() throws {
         let schema = Schema([StressRecord.self])
         let container = try ModelContainer(for: schema, configurations: [
             ModelConfiguration(schema: schema, isStoredInMemoryOnly: true),
@@ -90,7 +90,7 @@ final class SyncStateStoreTests: XCTestCase {
         )
         let records = try ModelContext(container).fetch(FetchDescriptor<StressRecord>())
         XCTAssertEqual(added, 0)
-        XCTAssertEqual(Set(records.map(\.externalID)), ["test_99", "test_201"])
+        XCTAssertEqual(Set(records.map(\.externalID)), ["test_99", "test_100", "test_200", "test_201"])
     }
     func testIncrementalCursorCannotMoveBackward() throws {
         let container = try makeContainer()
