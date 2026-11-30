@@ -250,7 +250,8 @@ struct SleepReport {
                 if sample.value == .inBed { mappedBeds += 1; continue }
                 mappedStages += 1
                 stagedWakeDays.insert(calendar.startOfDay(for: session.endAt))
-                if expected.updateValue(sample.end, forKey: sample.id) == nil {
+                if expected[sample.id] == nil {
+                    expected[sample.id] = sample.end
                     if sample.value == .awake { mappedAwake += 1 }
                     else if day.contains(sample.start) { asleepStartingOnDay += 1 }
                     else if sample.start < day.start { asleepStartingEarlier += 1 }

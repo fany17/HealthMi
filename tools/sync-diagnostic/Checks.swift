@@ -66,6 +66,10 @@ enum Checks {
                    "主时间为零且分期列表夹有空值时，保留设备时间与每个有效分期")
         let duplicate = SleepReport([session(stages), session([["start_time": t - 3600, "end_time": t + 400, "state": 2]])], day: day)
         try verify(duplicate.stageIDRevisions == 1 && duplicate.uniqueStages == 1, "完整修订覆盖较早快照时不混写相互冲突的分期")
+        let repeatedID = SleepReport([session([stages[0], ["start_time": t - 3600, "end_time": t + 500, "state": 2]])], day: day)
+        try verify(repeatedID.mappedStages == 2 && repeatedID.uniqueStages == 1 &&
+                   repeatedID.expected.values.first == Date(timeIntervalSince1970: Double(t + 300)),
+                   "同一批内重复分期标识与手机一致，保留首条结束时间")
         let summary = SleepReport([raw(["bedtime": t, "wake_up_time": t + 60], at: t + 60), raw([:], at: t),
                                    raw(["bedtime": t - 7200, "wake_up_time": t - 4000], at: t - 4000)], day: day)
         try verify(summary.onlyInBed == 1 && summary.missingList == 1 && summary.unparsed == 1 && summary.otherDays == 1,

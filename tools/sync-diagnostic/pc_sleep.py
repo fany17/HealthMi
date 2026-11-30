@@ -50,7 +50,7 @@ async def sign_in():
             await page.goto(LOGIN, wait_until="domcontentloaded", timeout=60000)
             print("等待本人在新窗口完成小米官方登录。", flush=True)
             while not page.is_closed():
-                names = {c["name"] for c in await context.cookies(["https://account.xiaomi.com/"])}
+                names = {c["name"] for c in await context.cookies([LOGIN])}
                 if {"userId", "passToken"} <= names:
                     response = await context.request.get(LOGIN + "&_json=true", max_redirects=0)
                     if response.status != 200:
