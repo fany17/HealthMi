@@ -23,7 +23,7 @@ jobs:
           python3 tools/sync-diagnostic/build.py --target arm64-apple-macos12.0 build/arm
           lipo -create build/intel build/arm -output build/HealthMi-Diagnostic/HealthMiDiagnostic
           codesign --force --sign - build/HealthMi-Diagnostic/HealthMiDiagnostic
-          lipo -verify_arch x86_64 arm64 build/HealthMi-Diagnostic/HealthMiDiagnostic
+          lipo build/HealthMi-Diagnostic/HealthMiDiagnostic -verify_arch x86_64 arm64
           codesign --verify --strict build/HealthMi-Diagnostic/HealthMiDiagnostic
       - name: Run on synthetic data and an in-process fake Xiaomi service
         run: |

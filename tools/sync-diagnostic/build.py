@@ -3,6 +3,7 @@
 import argparse
 import os
 from pathlib import Path
+import plistlib
 import re
 import subprocess
 import tempfile
@@ -46,6 +47,13 @@ def main():
             flags.append("-DCORE_CHECK")
         else:
             files += [APP / "MiFitness/MiCrypto.swift", HERE / "Cloud.swift", HERE / "Login.swift", HERE / "Main.swift", HERE / "TransportCheck.swift"]
+            # WebKit helpers can identify the host even when the CLI is opened
+            # from Terminal, outside an .app bundle.
+            info = Path(temp) / "Info.plist"
+            info.write_bytes(plistlib.dumps({"CFBundleIdentifier": "com.healthmi.readonlydiagnostic",
+                                             "CFBundleName": "HealthMi Read-Only Diagnostic",
+                                             "CFBundleVersion": "1", "LSMinimumSystemVersion": "12.0"}))
+            flags += ["-Xlinker", "-sectcreate", "-Xlinker", "__TEXT", "-Xlinker", "__info_plist", "-Xlinker", str(info)]
         if args.target:
             flags += ["-target", args.target]
         subprocess.run([os.environ.get("SWIFTC", "swiftc"), *flags, *map(str, files),

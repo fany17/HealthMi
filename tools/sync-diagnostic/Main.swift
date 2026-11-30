@@ -78,11 +78,13 @@ enum Diagnostic {
     static func main() {
         let args = Array(CommandLine.arguments.dropFirst())
         if args == ["--self-test"] {
+            let app = NSApplication.shared
+            app.setActivationPolicy(.accessory)
             Task {
                 do { try await Checks.run(); try await checkTransport(); exit(0) }
                 catch { print("离线自检失败：\(error)"); exit(1) }
             }
-            RunLoop.main.run()
+            app.run()
             return
         }
         let usage = "用法：诊断脚本 [--region cn|ru|de|i2|sg|us] [--date YYYY-MM-DD] [--apple-health-xml 本机导出.xml]，或 --self-test"

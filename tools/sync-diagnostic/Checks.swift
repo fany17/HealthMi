@@ -41,10 +41,13 @@ enum Checks {
                                    raw(["bedtime": t - 7200, "wake_up_time": t - 4000], at: t - 4000)], day: day)
         try verify(summary.onlyInBed == 1 && summary.missingList == 1 && summary.unparsed == 1 && summary.otherDays == 1,
                    "概要、无法解析和仅相邻日分开计数")
+        try verify(summary.finding.contains("卧床") && SleepReport([], day: day).finding.contains("零条"),
+                   "摘要区分仅卧床和云端零条")
         let pulse = PulseReport([raw(["bpm": 60], at: t), raw(["bpm": 61], at: t), raw(["bpm": 0], at: t+1),
                                  raw(["items": []], at: t+5), raw(["bpm": 65], at: t-1)], resting: false, day: day)
         try verify(pulse.rows == 5 && pulse.mapped == 3 && pulse.outside == 1 && pulse.unique == 1 &&
                    pulse.different == 1 && pulse.nestedWithoutBPM == 1, "同秒不同心率、区域日期范围和不匹配的数据结构")
+        try verify(pulse.finding.contains("合并"), "摘要指出确实发生的同秒去重")
         let resting = PulseReport([raw(["bpm": 55, "date_time": t], at: t-1)], resting: true, day: day)
         try verify(resting.unique == 1 && Set(resting.expected.keys).isDisjoint(with: pulse.expected.keys), "静息心率独立类型和时间字段")
         let empty = try PageDecoder.decode(["code": 0, "result": ["data_list": []]])

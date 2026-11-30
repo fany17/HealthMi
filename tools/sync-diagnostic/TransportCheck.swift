@@ -1,5 +1,6 @@
 import Foundation
 import JavaScriptCore
+import WebKit
 
 // Only used by --self-test. Every request in BOTH sessions is intercepted.
 private final class FixtureProtocol: URLProtocol {
@@ -58,6 +59,9 @@ private final class FixtureProtocol: URLProtocol {
 
 @MainActor
 func checkTransport() async throws {
+    let renderer = BootstrapRender()
+    try await renderer.check()
+    withExtendedLifetime(renderer) {}
     let js = JSContext()!
     js.evaluateScript("""
         var location = {origin:'https://account.xiaomi.com', pathname:'/pass/serviceLogin'};
@@ -81,4 +85,46 @@ func checkTransport() async throws {
         _ = try await ReadOnlyCloud.connect(bad, region: .cn, protocols: [FixtureProtocol.self])
         throw CheckError(description: "未拒绝跨域跳转")
     } catch MiAPIError.untrustedDestination { try verify(true, "服务回调拒绝跳转到外部网站") }
+}
+
+// Exercise WebKit's rendering of Xiaomi's anti-XSSI-prefixed JSON MIME type,
+// using only a custom-scheme fixture, with no connection to a real account.
+@MainActor
+private final class BootstrapRender: NSObject, WKURLSchemeHandler, WKNavigationDelegate {
+    private var browser: WKWebView?
+    private var waiting: CheckedContinuation<Void, Error>?
+
+    func check() async throws {
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = .nonPersistent()
+        config.setURLSchemeHandler(self, forURLScheme: "healthmi-fixture")
+        let view = WKWebView(frame: .zero, configuration: config)
+        browser = view
+        view.navigationDelegate = self
+        try await withCheckedThrowingContinuation { continuation in
+            waiting = continuation
+            view.load(URLRequest(url: URL(string: "healthmi-fixture://local/bootstrap")!))
+            DispatchQueue.main.asyncAfter(deadline: .now() + 35) { [weak self] in self?.finish(false) }
+        }
+        try verify(true, "macOS 临时 WebKit 窗口能读取带前缀的运动健康服务响应")
+    }
+
+    func webView(_ webView: WKWebView, start task: WKURLSchemeTask) {
+        let body = Data("&&&START&&&{\"code\":0}".utf8)
+        let response = URLResponse(url: task.request.url!, mimeType: "application/json", expectedContentLength: body.count, textEncodingName: "utf-8")
+        task.didReceive(response); task.didReceive(body); task.didFinish()
+    }
+    func webView(_ webView: WKWebView, stop task: WKURLSchemeTask) {}
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        webView.evaluateJavaScript("document.body.innerText.trim().startsWith('&&&START&&&')") { value, _ in
+            self.finish(value as? Bool == true)
+        }
+    }
+    private func finish(_ ok: Bool) {
+        guard let result = waiting else { return }
+        waiting = nil
+        browser?.stopLoading()
+        browser = nil
+        if ok { result.resume() } else { result.resume(throwing: CheckError(description: "WebKit 未显示模拟服务 JSON")) }
+    }
 }

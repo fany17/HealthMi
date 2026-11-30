@@ -205,7 +205,25 @@ struct SleepReport {
         expected = previous
     }
 
+    var finding: String {
+        if rows == 0 { return "此次完整查询在整个睡眠窗口返回零条，可先核对区域和起床日。" }
+        if target == 0 {
+            if unparsed + badIntervals + suspectUnits > 0 { return "收到了记录，但未识别出目标会话。请先看解析和时间字段。" }
+            return "只识别到相邻日期的会话，接口在这个窗口没有返回可匹配的目标会话。"
+        }
+        if onlyInBed == target { return "目标会话全部只映射出卧床，HealthMi 无法据此计算睡着时长。" }
+        if awakeOnly + onlyInBed == target { return "目标会话只映射出卧床或清醒，没有可累计的睡着分期。" }
+        if shortStages > 0 || parsedStages < rawStages || onlyInBed > 0 {
+            return "已定位到写入前的损失，请看下面原始、解析、映射三列及仅卧床会话数。"
+        }
+        if asleepStartingEarlier > 0 && asleepStartingOnDay == 0 {
+            return "已映射出睡着分期，但这些分期都在其他日期开始。HealthMi 每日趋势按分期开始日期统计。"
+        }
+        return "目标睡眠已经走到映射阶段，可进一步与手机已存样本和显示日期对照。"
+    }
+
     var lines: [String] { [
+        "定位：" + finding,
         "含相邻日的云端记录 \(rows)，value 不是可解析对象 \(nonObjectValues)，未解析为会话 \(unparsed)，无效起止 \(badIntervals)，仅相邻日 \(otherDays)，疑似时间单位异常 \(suspectUnits)",
         "目标日相关会话 \(target)，目标日起床 \(wakeDay)，跨入目标日 \(crossMidnight)，仅映射出卧床 \(onlyInBed)",
         "目标会话缺少 items \(missingList)，items 格式异常 \(wrongList)，未识别的分期编码 \(unsupportedStates)",
@@ -216,7 +234,7 @@ struct SleepReport {
 
 struct PulseReport {
     let rows: Int, parsed: Int, mapped: Int
-    var outside = 0, missingTime = 0, nestedWithoutBPM = 0, unique = 0, different = 0
+    var outside = 0, missingTime = 0, suspectUnits = 0, nestedWithoutBPM = 0, unique = 0, different = 0
     var expected = [String: Date]()
     init(_ items: [MiItem], resting: Bool, day: DayWindow) {
         rows = items.count
@@ -228,6 +246,7 @@ struct PulseReport {
             let raw = item.valueData.flatMap(MiJSON.object) ?? [:]
             if raw["bpm"] == nil && raw["items"] is [Any] { nestedWithoutBPM += 1 }
             if p.timestamp.timeIntervalSince1970 == 0 { missingTime += 1 }
+            if abs(p.timestamp.timeIntervalSince1970) >= 1e11 { suspectUnits += 1 }
             guard day.contains(p.timestamp) else { outside += 1; continue }
             guard let mapped = TypeMapper.heartRateSample(p) else { continue }
             if let old = first[mapped.id] {
@@ -239,8 +258,17 @@ struct PulseReport {
         }
         unique = first.count
     }
+    var finding: String {
+        if rows == 0 { return "该心率接口在所选日返回零条。" }
+        if mapped == 0 { return "接口返回了记录，当前映射没有产生有效心率点。请看数值字段和嵌套结构计数。" }
+        if unique == 0 { return "已映射的点均未落到所选日，请看时间字段和单位。" }
+        if different > 0 { return "已确认有数值不同的点因同秒标识相同而合并。" }
+        if mapped < parsed { return "已经定位到解析之后、写入之前有心率点被过滤。" }
+        return "已映射出目标日心率，可与手机已存样本对照。"
+    }
     var lines: [String] { [
-        "云端 \(rows) → 解析 \(parsed) → 正值可映射 \(mapped)，落到目标日期外 \(outside)（时间为零 \(missingTime)）",
+        "定位：" + finding,
+        "云端 \(rows) → 解析 \(parsed) → 正值可映射 \(mapped)，落到目标日期外 \(outside)（时间为零 \(missingTime)，疑似时间单位异常 \(suspectUnits)）",
         "目标日同类型按秒去重后 \(unique)，与同秒首条数值不同而合并 \(different)，只有嵌套列表且缺少顶层 bpm \(nestedWithoutBPM)"
     ] }
 }
