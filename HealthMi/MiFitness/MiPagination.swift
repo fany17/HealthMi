@@ -29,7 +29,19 @@ struct MiPage: Sendable {
         default: throw MiAPIError.invalidResponse("分页结束标记缺失或无法识别")
         }
         guard !more || cursor != nil else { throw MiAPIError.invalidResponse("仍有后续页但缺少游标") }
-        return MiPage(items: try rows.map(makeItem), hasMore: more, nextKey: cursor)
+        let items = try rows.map { row in
+            let item = try makeItem(row)
+            // All supported record types read an object in value, either inline
+            // or encoded as a JSON string. A broken row must not become a successful zero.
+            guard row["value"] is [String: Any] || item.valueData.flatMap(MiJSON.object) != nil else {
+                throw MiAPIError.invalidResponse("记录缺少可解析的 value 对象")
+            }
+            if row["time"] != nil, !(item.time.map { $0 > 0 && $0 < 100_000_000_000 } ?? false) {
+                throw MiAPIError.invalidResponse("记录的 time 不是有效的秒时间戳")
+            }
+            return item
+        }
+        return MiPage(items: items, hasMore: more, nextKey: cursor)
     }
 }
 

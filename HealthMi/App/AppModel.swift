@@ -463,7 +463,8 @@ final class AppModel {
             case .network: return "网络暂不可用；保留进度，稍后重试。"
             case .http(let code): return "云端 HTTP \(code)；保留进度，稍后重试。"
             case .api(let code, _): return "小米 API 错误（code=\(code)）；未完成进度已保留。"
-            default: return "云端响应不完整或会话不可用；未完成进度已保留。"
+            case .invalidResponse(let detail): return "云端响应不完整（\(detail)），未完成进度已保留。"
+            case .notConnected: return "小米服务会话尚未建立，请在前台同步一次。"
             }
         }
         if error is URLError { return "网络暂不可用；保留进度，稍后重试。" }

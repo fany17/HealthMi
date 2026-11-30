@@ -114,16 +114,17 @@ private func checkPullTransport() async throws {
     }
     await sameSession.close()
 
-    for scenario: FixtureProtocol.PullCase in [.missingList, .malformedList, .invalidMore, .failedSecondPage] {
+    for scenario: FixtureProtocol.PullCase in [.missingList, .malformedList, .invalidMore, .failedSecondPage, .malformedRow, .invalidRowTime] {
         let cloud = try connect(scenario)
         do {
             _ = try await cloud.fetch(.sleep, day: month)
             throw CheckError(description: "异常页被报为查询成功")
-        } catch MiAPIError.missingList where scenario != .invalidMore {
+        } catch MiAPIError.missingList where [.missingList, .malformedList, .failedSecondPage].contains(scenario) {
             let pages = await cloud.pages
             try verify(pages == (scenario == .failedSecondPage ? 1 : 0), "取数 · \(scenario.rawValue) 返回错误，保留已成功页数")
-        } catch MiAPIError.invalidResponse where scenario == .invalidMore {
-            try verify(true, "取数 · 已有下一页游标时，异常分页标记返回错误")
+        } catch MiAPIError.invalidResponse where [.invalidMore, .malformedRow, .invalidRowTime].contains(scenario) {
+            let pages = await cloud.pages
+            try verify(pages == 0, "取数 · \(scenario.rawValue) 拒绝整页且不记为已解析")
         }
         await cloud.close()
     }

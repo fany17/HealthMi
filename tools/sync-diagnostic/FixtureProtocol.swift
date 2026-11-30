@@ -10,6 +10,7 @@ final class FixtureProtocol: URLProtocol {
     enum PullCase: String, CaseIterable {
         case empty = "service"
         case records, missingList, malformedList, invalidMore, failedSecondPage, denseMonth
+        case malformedRow, invalidRowTime
 
         var cookie: String { "serviceToken=fixture-\(rawValue)" }
     }
@@ -124,6 +125,10 @@ final class FixtureProtocol: URLProtocol {
             return ["data_list": [], "has_more": false]
         case .missingList:
             return ["has_more": false]
+        case .malformedRow:
+            return ["data_list": rows.prefix(1).map { $0 } + [["time": start, "value": "{"]], "has_more": false]
+        case .invalidRowTime:
+            return ["data_list": [["time": "not-a-timestamp", "value": ["bpm": 60]]], "has_more": false]
         case .malformedList:
             return ["data_list": ["rows": rows], "has_more": false]
         case .invalidMore where offset == 0:

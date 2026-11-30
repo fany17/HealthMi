@@ -42,7 +42,7 @@ enum AppPullCheck {
             try check(rows.count == expected && counts.pages == 2, "App 正常分页 · \(scenario.rawValue) · \(expected) 条")
         }
 
-        for scenario: FixtureProtocol.PullCase in [.missingList, .malformedList, .invalidMore, .failedSecondPage] {
+        for scenario: FixtureProtocol.PullCase in [.missingList, .malformedList, .invalidMore, .failedSecondPage, .malformedRow, .invalidRowTime] {
             let api = MiAPIClient(fixtureSession: transport, fixtureCookie: scenario.cookie)
             do {
                 _ = try await api.fetchData(key: "sleep", startTime: month.startTime, endTime: month.endTime)

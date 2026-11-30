@@ -66,6 +66,9 @@ enum Checks {
                    "同日两侧条数相等时仍能区分不同内容、重复次数及无法归日的条目")
         try verify(resting.unique == 1 && Set(resting.expected.keys).isDisjoint(with: pulse.expected.keys), "静息心率独立类型和时间字段")
         let empty = try PageDecoder.decode(["code": 0, "result": ["data_list": []]])
+        let encoded = try PageDecoder.decode(["code": 0, "result": ["data_list": [["time": t, "value": "{\"bpm\":61}"]]]])
+        try verify(encoded.items.count == 1 && encoded.items[0].valueData.flatMap(MiJSON.object)?["bpm"] as? Int == 61,
+                   "兼容 value 采用 JSON 字符串编码的真实接口格式")
         try verify(empty.items.isEmpty && !empty.hasMore, "明确的空响应")
         try verify(Wire.dataString(startTime: 1, endTime: 2, key: "sleep", nextKey: "next") ==
                    "{\"start_time\":1,\"end_time\":2,\"key\":\"sleep\",\"next_key\":\"next\"}",
