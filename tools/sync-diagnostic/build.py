@@ -38,7 +38,7 @@ def main():
         parsers = methods(APP / "MiFitness/MiParser.swift", (
             "sleepSessions", "sleepStageName", "heartRateSamples", "valueObject", "firstInt", "recordDate"))
         mappers = methods(APP / "Health/TypeMapper.swift", ("heartRateSample", "sleepSamples", "stageValue"))
-        wire = methods(APP / "MiFitness/MiAPIClient.swift", ("makeItem",))
+        wire = methods(APP / "MiFitness/MiAPIClient.swift", ("makeItem", "dataString"))
         generated.write_text(f"import Foundation\nenum MiParser {{\n{parsers}\n}}\nextension TypeMapper {{\n{mappers}\n}}\nenum Wire {{\n{wire}\n}}\n")
         files = [generated, APP / "MiFitness/MiModels.swift", APP / "MiFitness/MiRegion.swift",
                  APP / "MiFitness/MiPagination.swift", HERE / "Diagnosis.swift", HERE / "Export.swift", HERE / "Checks.swift"]

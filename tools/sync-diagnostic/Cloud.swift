@@ -92,12 +92,13 @@ actor ReadOnlyCloud {
     }
 
     private func page(_ key: QueryKey, from start: Int, through end: Int, cursor: String?) async throws -> MiPage {
-        var query: [String: Any] = ["key": key.rawValue, "start_time": start, "end_time": end]
-        if let cursor { query["next_key"] = cursor }
-        let payload = try JSONSerialization.data(withJSONObject: query, options: [.sortedKeys])
+        let payload = Wire.dataString(startTime: start, endTime: end, key: key.rawValue, nextKey: cursor)
+        if let cursor, MiJSON.object(from: Data(payload.utf8))?["next_key"] as? String != cursor {
+            throw MiAPIError.invalidResponse("cursor-encoding")
+        }
         let nonce = MiCrypto.genNonce()
         let signed = MiCrypto.genSignedNonce(ssecurity: secret, nonce: nonce)
-        var form = ["data": String(decoding: payload, as: UTF8.self)]
+        var form = ["data": payload]
         form["rc4_hash__"] = MiCrypto.genSignature(method: "POST", path: Self.path, values: form, signedNonce: signed)
         var fields = form.mapValues { Data(MiCrypto.rc4Crypt(key: signed, payload: Array($0.utf8))).base64EncodedString() }
         fields["signature"] = MiCrypto.genSignature(method: "POST", path: Self.path, values: fields, signedNonce: signed)

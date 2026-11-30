@@ -52,6 +52,9 @@ enum Checks {
         try verify(resting.unique == 1 && Set(resting.expected.keys).isDisjoint(with: pulse.expected.keys), "静息心率独立类型和时间字段")
         let empty = try PageDecoder.decode(["code": 0, "result": ["data_list": []]])
         try verify(empty.items.isEmpty && !empty.hasMore, "明确的空响应")
+        try verify(Wire.dataString(startTime: 1, endTime: 2, key: "sleep", nextKey: "next") ==
+                   "{\"start_time\":1,\"end_time\":2,\"key\":\"sleep\",\"next_key\":\"next\"}",
+                   "直接复用手机端的查询参数编码")
         for result: [String: Any] in [[:], ["data_list": 0], ["data_list": [], "has_more": "bad"],
                                       ["data_list": [], "next_key": "next"], ["data_list": [["time": "NaN"]]]] {
             guard (try? PageDecoder.decode(["code": 0, "result": result])) == nil else { throw CheckError(description: "异常响应变成成功") }
