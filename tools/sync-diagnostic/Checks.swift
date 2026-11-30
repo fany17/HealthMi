@@ -42,6 +42,12 @@ enum Checks {
                    sleep.mappedStages == 3 && sleep.uniqueStages == 3, "真实解析和映射区分非法片段、29 秒和 30 秒")
         try verify(sleep.crossMidnight == 1 && sleep.wakeDay == 1 && sleep.asleepStartingEarlier == 1 &&
                    sleep.asleepStartingOnDay == 1, "跨午夜会话与按开始日展示")
+        let mixed: [Any] = [stages[0], NSNull(), "bad", stages[1], stages[2], stages[3]]
+        let mixedReport = SleepReport([raw(["bedtime": 0, "device_bedtime": t - 3600, "wake_up_time": 0,
+                                           "device_wake_up_time": t + 7200, "items": mixed], at: t + 7200)], day: day)
+        try verify(mixedReport.wakeDay == 1 && mixedReport.rawStages == 6 && mixedReport.wrongList == 1 &&
+                   mixedReport.parsedStages == 3 && mixedReport.expected == sleep.expected,
+                   "主时间为零且分期列表夹有空值时，保留设备时间与每个有效分期")
         let duplicate = SleepReport([session(stages), session([["start_time": t - 3600, "end_time": t + 400, "state": 2]])], day: day)
         try verify(duplicate.stageIDRevisions == 1 && duplicate.uniqueStages == 1, "完整修订覆盖较早快照时不混写相互冲突的分期")
         let summary = SleepReport([raw(["bedtime": t, "wake_up_time": t + 60], at: t + 60), raw([:], at: t),

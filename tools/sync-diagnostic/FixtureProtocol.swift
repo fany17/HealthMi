@@ -10,7 +10,7 @@ final class FixtureProtocol: URLProtocol {
     enum PullCase: String, CaseIterable {
         case empty = "service"
         case records, missingList, malformedList, invalidMore, failedSecondPage, denseMonth
-        case malformedRow, invalidRowTime
+        case malformedRow, invalidRowTime, denseSleepDays
 
         var cookie: String { "serviceToken=fixture-\(rawValue)" }
     }
@@ -116,7 +116,8 @@ final class FixtureProtocol: URLProtocol {
         } else { offset = 0 }
 
         switch scenario {
-        case .denseMonth where end - start >= 7 * 86400:
+        case .denseMonth where end - start >= 7 * 86400,
+             .denseSleepDays where end - start >= 86400:
             return ["data_list": [], "has_more": true, "next_key": "fixture-\(offset + 1)"]
         case .empty:
             if kind == "sleep" && offset == 0 {

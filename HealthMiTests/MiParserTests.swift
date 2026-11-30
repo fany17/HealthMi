@@ -63,6 +63,37 @@ final class MiParserTests: XCTestCase {
         XCTAssertEqual(session.stageSummary[.rem], 30)
     }
 
+    func testMixedSleepItemsPreserveValidShortStagesAndTheirIDs() throws {
+        let t = 1_782_000_000
+        let deep = ["start_time": t, "end_time": t + 12, "state": 2]
+        let rem = ["start_time": t + 15, "end_time": t + 32, "state": 4]
+        func parse(_ items: [Any]) throws -> MiSleepSession {
+            let payload: [String: Any] = ["bedtime": t, "wake_up_time": t + 60, "items": items]
+            return try XCTUnwrap(MiParser.sleepSessions([item(time: t, value: payload, sid: "fixture")]).first)
+        }
+        let clean = try parse([deep, rem])
+        let mixed = try parse([NSNull(), deep, "bad", ["end_time": t], rem])
+        XCTAssertEqual(mixed.segments, clean.segments)
+        XCTAssertEqual(mixed.segments.map(\.stage), [.deep, .rem])
+        XCTAssertEqual(mixed.sleepId, clean.sleepId)
+        XCTAssertEqual(TypeMapper.sleepSamples(mixed).count, 3)
+        XCTAssertTrue(try parse([NSNull()]).segments.isEmpty)
+    }
+
+    func testZeroPrimarySleepTimestampsUseDeviceBounds() throws {
+        let t = 1_782_000_000
+        let row = item(time: t, value: ["bedtime": 0, "device_bedtime": t,
+                                        "wake_up_time": "0", "device_wake_up_time": t + 60,
+                                        "avg_hrv": 41, "avg_breath": 13,
+                                        "items": [["start_time": t, "end_time": t + 60, "state": 2]]] as [String: Any])
+        let session = try XCTUnwrap(MiSleepSession.reconciled(MiParser.sleepSessions([row])).first)
+        XCTAssertEqual(session.startAt, Date(timeIntervalSince1970: Double(t)))
+        XCTAssertEqual(session.endAt, Date(timeIntervalSince1970: Double(t + 60)))
+        XCTAssertEqual(TypeMapper.sleepSamples(session).count, 2)
+        XCTAssertEqual(MiParser.hrvSamples([row]).first?.startAt, session.startAt)
+        XCTAssertEqual(MiParser.respiratoryRateSamples([row]).first?.endAt, session.endAt)
+    }
+
     func testWorkoutsParsing() {
         let start = 1_782_000_000
         let value = #"{"start_time": 1782000000, "end_time": 1782003600, "duration": 3600, "distance": 10000, "calories": 500, "avg_hrm": 140, "max_hrm": 175}"#

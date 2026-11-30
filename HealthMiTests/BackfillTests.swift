@@ -61,6 +61,32 @@ final class BackfillTests: XCTestCase {
         XCTAssertEqual(reopened.pending(scope: "B", type: .sleep, range: whole, now: now), [whole])
     }
 
+    @MainActor func testRowDateMigrationReopensOnlySleepDerivedCheckpointsAcrossAccounts() throws {
+        let url = temporaryURL()
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        let selected = range("2026-01-08", "2026-01-08")
+        let original = try BackfillProgressStore(url: url)
+        for scope in ["A", "B"] {
+            for type in [SyncDataType.sleep, .hrv, .respiratoryRate, .heartRate] {
+                try original.record(scope: scope, type: type, range: selected, now: now)
+            }
+        }
+        var old = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+        old["version"] = 2
+        try JSONSerialization.data(withJSONObject: old).write(to: url)
+        let migrated = try BackfillProgressStore(url: url)
+        for scope in ["A", "B"] {
+            for type in [SyncDataType.sleep, .hrv, .respiratoryRate] {
+                XCTAssertEqual(migrated.pending(scope: scope, type: type, range: selected, now: now), [selected])
+            }
+            XCTAssertTrue(migrated.pending(scope: scope, type: .heartRate, range: selected, now: now).isEmpty)
+        }
+        try migrated.record(scope: "A", type: .sleep, range: selected, now: now)
+        let reopened = try BackfillProgressStore(url: url)
+        XCTAssertTrue(reopened.pending(scope: "A", type: .sleep, range: selected, now: now).isEmpty)
+        XCTAssertEqual(reopened.pending(scope: "B", type: .sleep, range: selected, now: now), [selected])
+    }
+
     @MainActor func testLegacyCompletionsAreReverifiedOnlyForTheRequestedRange() throws {
         let url = temporaryURL()
         defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }

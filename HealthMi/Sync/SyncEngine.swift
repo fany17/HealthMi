@@ -47,20 +47,30 @@ actor SyncEngine {
     func requestCounts() async -> RequestCounts { await client.requestCounts() }
 
     /// 获取睡眠原始数据，带缓存（相同时间窗口只下载一次）。
-    private func fetchSleepData(startTime: Int, endTime: Int) async throws -> [MiItem] {
-        if let cache = sleepCache, cache.startTime == startTime, cache.endTime == endTime {
+    private func fetchSleepData(startTime: Int, endTime: Int, now: Date) async throws -> [MiItem] {
+        // The cloud filters by row time, while the user selects nights by wake day.
+        let calendar = SyncDateRange.calendar(in: timeZone)
+        let first = Date(timeIntervalSince1970: Double(startTime))
+        let end = Date(timeIntervalSince1970: Double(endTime))
+        let previousDay = calendar.date(byAdding: .day, value: -1, to: first)!
+        let lastCloudDay = min(end.addingTimeInterval(1), calendar.startOfDay(for: now))
+        let afterLastDay = calendar.date(byAdding: .day, value: 1, to: lastCloudDay)!
+        let lower = Int(previousDay.timeIntervalSince1970)
+        let upper = Int(afterLastDay.timeIntervalSince1970) - 1
+        if let cache = sleepCache, cache.startTime == lower, cache.endTime == upper {
             return cache.items
         }
-        if let failure = sleepFailure, failure.startTime == startTime, failure.endTime == endTime {
+        if let failure = sleepFailure, failure.startTime == lower, failure.endTime == upper {
             throw failure.error
         }
         do {
-            let items = try await client.fetchData(key: "sleep", startTime: startTime, endTime: endTime)
-            sleepCache = (startTime, endTime, items)
+            let items = try await client.fetchData(key: "sleep", startTime: lower, endTime: upper,
+                                                  paddedSingleDay: calendar.isDate(first, inSameDayAs: end))
+            sleepCache = (lower, upper, items)
             return items
         } catch {
             // 同一轮睡眠/呼吸率/HRV 查询失败也复用，避免重复拉到 200 页后再次失败。
-            sleepFailure = (startTime, endTime, error)
+            sleepFailure = (lower, upper, error)
             throw error
         }
     }
@@ -84,6 +94,7 @@ actor SyncEngine {
         let (_, cutoff, startTime, endTime) = syncWindow(
             highWater: highWater, backfillDays: backfillDays, forceBackfill: forceBackfill, range: range, now: now
         )
+        guard startTime <= endTime else { throw SyncDateRange.RangeError.reversed }
         // 查重/替换与云端查询使用同一日边界，覆盖首日零点到原始 start 之间的数据。
         let queryStart = Date(timeIntervalSince1970: Double(startTime))
         let queryEnd = Date(timeIntervalSince1970: Double(endTime))
@@ -96,7 +107,7 @@ actor SyncEngine {
             )
         }
 
-        let groups = try await fetchAndMap(type: type, startTime: startTime, endTime: endTime)
+        let groups = try await fetchAndMap(type: type, startTime: startTime, endTime: endTime, now: now)
 
         try Task.checkCancellation()
         var added = 0
@@ -177,7 +188,8 @@ actor SyncEngine {
         let objects: [HKObject]
     }
 
-    private func fetchAndMap(type: SyncDataType, startTime: Int, endTime: Int) async throws -> [HKGroup] {
+    private func fetchAndMap(type: SyncDataType, startTime: Int, endTime: Int, now: Date) async throws -> [HKGroup] {
+        let wakeWindow = Date(timeIntervalSince1970: Double(startTime))...Date(timeIntervalSince1970: Double(endTime))
         switch type {
         case .dailyActivity:
             let steps = try await client.fetchData(key: "steps", startTime: startTime, endTime: endTime)
@@ -194,8 +206,9 @@ actor SyncEngine {
             return groupBySampleType(samples)
 
         case .sleep:
-            let items = try await fetchSleepData(startTime: startTime, endTime: endTime)
-            let samples = MiSleepSession.reconciled(MiParser.sleepSessions(items)).flatMap(TypeMapper.sleepSamples)
+            let items = try await fetchSleepData(startTime: startTime, endTime: endTime, now: now)
+            let sessions = MiSleepSession.reconciled(MiParser.sleepSessions(items))
+            let samples = sessions.filter { wakeWindow.contains($0.endAt) }.flatMap(TypeMapper.sleepSamples)
             return groupBySampleType(samples)
 
         case .spo2:
@@ -205,15 +218,18 @@ actor SyncEngine {
 
         case .respiratoryRate:
             // 呼吸频率数据来自睡眠记录的 avg_breath，按睡眠时段各写一条样本
-            let items = try await fetchSleepData(startTime: startTime, endTime: endTime)
+            let items = try await fetchSleepData(startTime: startTime, endTime: endTime, now: now)
             let samples = MiParser.respiratoryRateSamples(items)
+                .filter { wakeWindow.contains($0.endAt) }
                 .compactMap(TypeMapper.respiratoryRateSample)
             return groupBySampleType(samples)
 
         case .hrv:
             // HRV 数据来自睡眠记录的 avg_hrv / hrv_median，按睡眠时段各写一条样本
-            let items = try await fetchSleepData(startTime: startTime, endTime: endTime)
-            let samples = MiParser.hrvSamples(items).compactMap(TypeMapper.hrvSample)
+            let items = try await fetchSleepData(startTime: startTime, endTime: endTime, now: now)
+            let samples = MiParser.hrvSamples(items)
+                .filter { wakeWindow.contains($0.endAt) }
+                .compactMap(TypeMapper.hrvSample)
             return groupBySampleType(samples)
 
         case .bodyMeasurements:

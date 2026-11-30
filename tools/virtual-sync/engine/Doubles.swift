@@ -3,7 +3,7 @@ import Foundation
 let HKMetadataKeyExternalUUID = "externalUUID"
 let HKObjectQueryNoLimit = Int.max
 struct HKObjectType: Hashable, Sendable {
-    enum Identifier: String { case heartRate, sleepAnalysis, workout }
+    enum Identifier: String { case heartRate, sleepAnalysis, respiratoryRate, heartRateVariabilitySDNN, workout }
     let name: String
     init(_ id: Identifier) { name = id.rawValue }
     static func workoutType() -> Self { .init(.workout) }
@@ -60,13 +60,13 @@ enum HKQuery {
 actor MiAPIClient {
     let items: [MiItem]
     let failure: Bool
-    var requestCount = 0
+    var windows: [ClosedRange<Int>] = []
     init(items: [MiItem] = [], failure: Bool = false) { self.items = items; self.failure = failure }
     func beginRun(background: Bool, incremental: Bool = true) async {}
-    func requestCounts() async -> RequestCounts { RequestCounts(requests: requestCount, retries: 0, pages: requestCount) }
+    func requestCounts() async -> RequestCounts { RequestCounts(requests: windows.count, retries: 0, pages: windows.count) }
     func connect(userId: String, passToken: String) async throws {}
-    func fetchData(key: String, startTime: Int, endTime: Int) async throws -> [MiItem] {
-        requestCount += 1
+    func fetchData(key: String, startTime: Int, endTime: Int, paddedSingleDay: Bool = false) async throws -> [MiItem] {
+        windows.append(startTime...endTime)
         if failure { throw VirtualError.fetch }
         return items.filter { ($0.time ?? 0) >= startTime && ($0.time ?? 0) <= endTime }
     }
@@ -130,8 +130,12 @@ enum TypeMapper {
     }
     static func dailyActivitySamples(_ sample: MiDailyActivity) -> [HKSample] { [] }
     static func spo2Sample(_ sample: MiSpO2Sample) -> HKSample? { nil }
-    static func respiratoryRateSample(_ sample: MiRespiratoryRateSample) -> HKSample? { nil }
-    static func hrvSample(_ sample: MiHRVSample) -> HKSample? { nil }
+    static func respiratoryRateSample(_ sample: MiRespiratoryRateSample) -> HKSample? {
+        HKSample(id: sample.id, type: .init(.respiratoryRate), start: sample.startAt, end: sample.endAt)
+    }
+    static func hrvSample(_ sample: MiHRVSample) -> HKSample? {
+        HKSample(id: sample.id, type: .init(.heartRateVariabilitySDNN), start: sample.startAt, end: sample.endAt)
+    }
     static func bodyMeasurementSamples(_ sample: MiBodyMeasurement) -> [HKSample] { [] }
     static func workoutDraft(_ sample: MiWorkout) -> WorkoutDraft? { nil }
 }

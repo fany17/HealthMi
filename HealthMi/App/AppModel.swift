@@ -215,6 +215,7 @@ final class AppModel {
         if isBackground && !automaticSyncEnabled { return .disabled }
         isSyncing = true
         backgroundRun = isBackground
+        outcomes = [:]
         lastError = nil
         backfillCompletedSegments = 0
         mappedThisRun = 0
@@ -240,7 +241,6 @@ final class AppModel {
         var result: SyncRunResult = .success
         var runEngine: SyncEngine?
         var messages: [SyncDataType: String] = [:]
-        var runOutcomes: [SyncDataType: SyncOutcome] = [:]
         do {
             try Task.checkCancellation()
             if isBackground && forceBackfill { throw AppError.backgroundBackfill }
@@ -338,10 +338,9 @@ final class AppModel {
                         writtenThisRun += outcome.added
                         SyncLogStore.append(type: type, fetched: outcome.fetched, added: outcome.added, success: true, in: modelContext)
                     }
-                    let previous = runOutcomes[type]
+                    let previous = outcomes[type]
                     let total = SyncOutcome(type: type, fetched: (previous?.fetched ?? 0) + outcome.fetched,
                                             added: (previous?.added ?? 0) + outcome.added, highWater: outcome.highWater)
-                    runOutcomes[type] = total
                     outcomes[type] = total
                     messages[type] = "\(type.displayName) +\(total.added)"
                 } catch {

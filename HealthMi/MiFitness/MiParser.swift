@@ -54,8 +54,8 @@ enum MiParser {
         var sessions: [MiSleepSession] = []
         for item in items {
             let payload = valueObject(item)
-            let sleepStart = firstInt(payload, "bedtime", "device_bedtime", "bed_timestamp")
-            let sleepEnd = firstInt(payload, "wake_up_time", "device_wake_up_time", "out_bed_timestamp")
+            let sleepStart = firstPositiveTime(payload, "bedtime", "device_bedtime", "bed_timestamp")
+            let sleepEnd = firstPositiveTime(payload, "wake_up_time", "device_wake_up_time", "out_bed_timestamp")
                 ?? item.time
             guard let start = sleepStart, let end = sleepEnd else { continue }
 
@@ -69,8 +69,8 @@ enum MiParser {
             let asleep = max(0, duration - awake)
 
             var segments: [MiSleepSegment] = []
-            if let rawSegments = payload["items"] as? [[String: Any]] {
-                for seg in rawSegments {
+            if let rawSegments = payload["items"] as? [Any] {
+                for case let seg as [String: Any] in rawSegments {
                     let segStart = MiJSON.int(seg["start_time"])
                     let segEnd = MiJSON.int(seg["end_time"])
                     guard let segStart, let segEnd, segEnd > segStart else { continue }
@@ -184,9 +184,9 @@ enum MiParser {
             let payload = valueObject(item)
             let sdnn = MiJSON.int(payload["avg_hrv"]) ?? MiJSON.int(payload["hrv_median"])
             guard let sdnn, sdnn > 0 else { return nil }
-            let start = firstInt(payload, "bedtime", "device_bedtime", "bed_timestamp") ?? item.time
-            let end = firstInt(payload, "wake_up_time", "device_wake_up_time", "out_bed_timestamp") ?? item.time
-            guard let start, let end, end > start else { return nil }
+            let start = firstPositiveTime(payload, "bedtime", "device_bedtime", "bed_timestamp") ?? item.time
+            let end = firstPositiveTime(payload, "wake_up_time", "device_wake_up_time", "out_bed_timestamp") ?? item.time
+            guard let start, start > 0, let end, end > start else { return nil }
             let sleepId = "\(item.sid ?? "unknown")_\(item.time ?? end)"
             return MiHRVSample(
                 sleepId: sleepId,
@@ -204,9 +204,9 @@ enum MiParser {
         items.compactMap { item in
             let payload = valueObject(item)
             guard let breaths = MiJSON.int(payload["avg_breath"]), breaths > 0 else { return nil }
-            let start = firstInt(payload, "bedtime", "device_bedtime", "bed_timestamp") ?? item.time
-            let end = firstInt(payload, "wake_up_time", "device_wake_up_time", "out_bed_timestamp") ?? item.time
-            guard let start, let end, end > start else { return nil }
+            let start = firstPositiveTime(payload, "bedtime", "device_bedtime", "bed_timestamp") ?? item.time
+            let end = firstPositiveTime(payload, "wake_up_time", "device_wake_up_time", "out_bed_timestamp") ?? item.time
+            guard let start, start > 0, let end, end > start else { return nil }
             let sleepId = "\(item.sid ?? "unknown")_\(item.time ?? end)"
             return MiRespiratoryRateSample(
                 sleepId: sleepId,
@@ -295,9 +295,9 @@ enum MiParser {
         return String(format: "%04d-%02d-%02d", comps.year ?? 0, comps.month ?? 0, comps.day ?? 0)
     }
 
-    private static func firstInt(_ dict: [String: Any], _ keys: String...) -> Int? {
+    private static func firstPositiveTime(_ dict: [String: Any], _ keys: String...) -> Int? {
         for key in keys {
-            if let v = MiJSON.int(dict[key]) { return v }
+            if let value = MiJSON.int(dict[key]), value > 0 { return value }
         }
         return nil
     }

@@ -234,21 +234,24 @@ actor MiAPIClient {
     // MARK: - 分页拉取
 
     /// 按 key 拉取某时间区间的数据（对应 `_fetch_key`）。
-    func fetchData(key: String, startTime: Int, endTime: Int) async throws -> [MiItem] {
-        try await fetchPages(key: key, startTime: startTime, endTime: endTime, sport: false)
+    func fetchData(key: String, startTime: Int, endTime: Int, paddedSingleDay: Bool = false) async throws -> [MiItem] {
+        // For one selected wake day, the expanded raw window can still be split by cloud day.
+        try await fetchPages(key: key, startTime: startTime, endTime: endTime, sport: false,
+                             splitOnLimit: splitIncremental || (paddedSingleDay && !background))
     }
 
     /// 拉取运动记录（对应 `_fetch_sport_records_by_time`）。
     func fetchSportRecords(startTime: Int, endTime: Int) async throws -> [MiItem] {
-        try await fetchPages(key: "sport", startTime: startTime, endTime: endTime, sport: true)
+        try await fetchPages(key: "sport", startTime: startTime, endTime: endTime, sport: true,
+                             splitOnLimit: splitIncremental)
     }
 
-    private func fetchPages(key: String, startTime: Int, endTime: Int, sport: Bool) async throws -> [MiItem] {
+    private func fetchPages(key: String, startTime: Int, endTime: Int, sport: Bool, splitOnLimit: Bool) async throws -> [MiItem] {
         do {
             return try await MiPagination.fetch(delayNanoseconds: pageDelay) { cursor in
                 try await self.fetchPage(key: key, startTime: startTime, endTime: endTime, cursor: cursor, sport: sport)
             }
-        } catch MiAPIError.paginationLimit where splitIncremental {
+        } catch MiAPIError.paginationLimit where splitOnLimit {
             let start = Date(timeIntervalSince1970: Double(startTime))
             let end = Date(timeIntervalSince1970: Double(endTime))
             let range = try SyncDateRange(start: start, end: end, timeZone: region.timeZone, now: end)
@@ -258,7 +261,7 @@ actor MiAPIClient {
             for part in parts {
                 try Task.checkCancellation()
                 items += try await fetchPages(key: key, startTime: max(startTime, part.startTime),
-                                              endTime: min(endTime, part.endTime), sport: sport)
+                                              endTime: min(endTime, part.endTime), sport: sport, splitOnLimit: splitOnLimit)
             }
             return items
         }

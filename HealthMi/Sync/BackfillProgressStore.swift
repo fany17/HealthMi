@@ -10,7 +10,7 @@ final class BackfillProgressStore {
         var end: Date
     }
     private struct Document: Codable {
-        var version = 2
+        var version = 3
         var scopes: [String: [String: [Interval]]] = [:]
     }
     enum StoreError: LocalizedError {
@@ -35,14 +35,21 @@ final class BackfillProgressStore {
         if FileManager.default.fileExists(atPath: url.path) {
             do {
                 document = try JSONDecoder().decode(Document.self, from: Data(contentsOf: url))
-                guard [1, 2].contains(document.version),
+                guard (1...3).contains(document.version),
                       document.scopes.values.allSatisfy({ types in
                           types.values.allSatisfy { $0.allSatisfy { $0.start <= $0.end } }
                       }) else { throw StoreError.unreadable }
                 // V1 cannot distinguish verified pages from malformed/partial success.
                 // Only an explicit historical query re-verifies the requested range;
                 // no sample, incremental cursor or account credential is touched.
-                if document.version == 1 { document = Document() }
+                if document.version == 1 {
+                    document = Document()
+                } else if document.version == 2 {
+                    // Old sleep checkpoints covered cloud row dates, not wake days.
+                    let sleepKeys = Set([SyncDataType.sleep, .hrv, .respiratoryRate].map(\.rawValue))
+                    document.scopes = document.scopes.mapValues { $0.filter { !sleepKeys.contains($0.key) } }
+                    document.version = 3
+                }
             } catch { throw StoreError.unreadable }
         } else {
             document = Document()

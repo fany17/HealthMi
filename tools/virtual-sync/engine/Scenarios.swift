@@ -1,12 +1,17 @@
 import Foundation
 
 @main enum Scenarios {
-    static func sleepItem(_ start: Date) throws -> MiItem {
+    static func sleepItem(_ start: Date, vitals: Bool = false) throws -> MiItem {
         let ts = Int(start.timeIntervalSince1970)
-        let data = try JSONSerialization.data(withJSONObject: [
+        var payload: [String: Any] = [
             "bedtime": ts, "wake_up_time": ts + 3600,
             "items": [["start_time": ts, "end_time": ts + 3600, "state": 2]]
-        ])
+        ]
+        if vitals {
+            payload["avg_hrv"] = 41
+            payload["avg_breath"] = 13
+        }
+        let data = try JSONSerialization.data(withJSONObject: payload)
         return MiItem(time: ts + 3600, zoneOffset: 28800, zoneName: "Asia/Shanghai", sid: "synthetic", key: "sleep", category: nil, valueData: data)
     }
     static func main() async throws {
@@ -151,6 +156,33 @@ import Foundation
         // Both sides of a month boundary are queried independently. The sleep
         // returned on its wake-up day must keep stages on the previous month.
         let formatter = ISO8601DateFormatter()
+        let wakeDay = formatter.date(from: "2025-11-02T07:00:00Z")! // Los Angeles, 25-hour day
+        let selectedWakeDay = try SyncDateRange(start: wakeDay, end: wakeDay, timeZone: MiRegion.us.timeZone)
+        let later = wakeDay.addingTimeInterval(7 * 86400)
+        var indexedBefore = try sleepItem(wakeDay.addingTimeInterval(-1800), vitals: true)
+        indexedBefore.time = selectedWakeDay.startTime - 1800
+        var indexedAfter = try sleepItem(wakeDay.addingTimeInterval(22 * 3600), vitals: true)
+        indexedAfter.time = selectedWakeDay.endTime + 1
+        let outsideNights = try [-2.0, 26.0].map { try sleepItem(wakeDay.addingTimeInterval($0 * 3600), vitals: true) }
+        let wakeClient = MiAPIClient(items: [indexedBefore, indexedAfter] + outsideNights)
+        let wakeStore = VirtualStore()
+        let wakeEngine = SyncEngine(client: wakeClient, writer: HealthWriter(store: wakeStore), timeZone: MiRegion.us.timeZone)
+        let wakeOutcome = try await wakeEngine.sync(type: .sleep, highWater: nil, backfillDays: 1, forceBackfill: true, range: selectedWakeDay, now: later)
+        let duplicateWake = try await wakeEngine.sync(type: .sleep, highWater: nil, backfillDays: 1, forceBackfill: true, range: selectedWakeDay, now: later)
+        let expectedStarts = Set([wakeDay.addingTimeInterval(-1800), wakeDay.addingTimeInterval(22 * 3600)])
+        check("previous- and following-day cloud keys recover only the selected wake day's full stages",
+              Set(wakeStore.samples.map(\.startDate)) == expectedStarts && wakeOutcome.fetched == 2 && duplicateWake.fetched == 2)
+        for type in [SyncDataType.respiratoryRate, .hrv] {
+            let result = try await wakeEngine.sync(type: type, highWater: nil, backfillDays: 1, forceBackfill: true, range: selectedWakeDay, now: later)
+            check("\(type.rawValue) writes only the two selected sessions from the shared padded query",
+                  result.added == 2 && Set(wakeStore.samples.map(\.startDate)) == expectedStarts)
+        }
+        check("sleep cloud lookup spans three regional calendar days across a DST change",
+              await wakeClient.windows == [(selectedWakeDay.startTime - 86400)...(selectedWakeDay.endTime + 86400)])
+        await wakeEngine.clearCache()
+        _ = try await wakeEngine.sync(type: .sleep, highWater: nil, backfillDays: 1, forceBackfill: true, range: selectedWakeDay, now: wakeDay)
+        check("sleep lookup on today's wake day stops at the end of today in the selected region",
+              await wakeClient.windows.last?.upperBound == selectedWakeDay.endTime)
         let febStart = formatter.date(from: "2026-01-31T16:00:00Z")!
         let janRange = try SyncDateRange(start: formatter.date(from: "2026-01-01T12:00:00Z")!,
                                         end: febStart.addingTimeInterval(-1), timeZone: MiRegion.cn.timeZone)

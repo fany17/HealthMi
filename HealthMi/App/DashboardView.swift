@@ -328,20 +328,21 @@ struct DashboardView: View {
             if !enabled {
                 Text("已关闭")
                     .foregroundStyle(.tertiary)
-            } else if let state, let last = state.lastSyncAt {
+            } else {
                 VStack(alignment: .trailing, spacing: 2) {
-                    Text("上次 \(last.formatted(date: .abbreviated, time: .shortened))")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                    if let last = state?.lastSyncAt {
+                        Text("上次增量 \(last.formatted(date: .abbreviated, time: .shortened))")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    } else {
+                        Text("暂无增量记录").foregroundStyle(.secondary)
+                    }
                     if let outcome {
-                        Text("新增 \(outcome.added) · 拉取 \(outcome.fetched)")
+                        Text("本轮映射 \(outcome.fetched) · 写入 \(outcome.added)")
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                     }
                 }
-            } else {
-                Text("未同步")
-                    .foregroundStyle(.secondary)
             }
         }
     }

@@ -77,6 +77,22 @@ enum AppPullCheck {
             let counts = await dense.requestCounts()
             try check(counts.requests == 200, "后台保留分页上限且不继续扩大请求")
         }
+        let padded = MiAPIClient(fixtureSession: transport, fixtureCookie: FixtureProtocol.PullCase.denseSleepDays.cookie)
+        await padded.beginRun(background: false, incremental: false)
+        let firstCloudDay = FixtureProtocol.targetDay - 86400
+        let paddedRows = try await padded.fetchData(key: "sleep", startTime: firstCloudDay, endTime: month.endTime,
+                                                   paddedSingleDay: true)
+        let paddedCounts = await padded.requestCounts()
+        try check(paddedRows.compactMap(\.time).sorted() == [FixtureProtocol.targetDay + 3600, month.endTime] &&
+                  paddedCounts.pages == 203, "一个起床日的邻日查询超限时各查三个云端日，不漏不重")
+        await padded.beginRun(background: true)
+        do {
+            _ = try await padded.fetchData(key: "sleep", startTime: firstCloudDay, endTime: month.endTime, paddedSingleDay: true)
+            throw FailedCheck(description: "后台不应额外拆分邻日查询")
+        } catch MiAPIError.paginationLimit {
+            let counts = await padded.requestCounts()
+            try check(counts.requests == 200, "后台睡眠查询保留 200 页上限")
+        }
         let scratch = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         let checkpoint = scratch.appendingPathComponent("fixture-progress.json")
         defer { try? FileManager.default.removeItem(at: scratch) }
