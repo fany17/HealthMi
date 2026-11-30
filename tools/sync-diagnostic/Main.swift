@@ -19,14 +19,16 @@ private final class Runner: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         Task {
             do {
-                let grant = try await LoginWindow().authorize()
+                let login = LoginWindow()
+                let grant = try await login.authorize()
+                withExtendedLifetime(login) {}
                 let cloud = try await ReadOnlyCloud.connect(grant, region: region)
                 var expected = [QueryKey: [String: Date]]()
-                var stop = false
+                var skipReason: String?
                 var failed = false
                 print("—— 只读诊断摘要开始 ——")
                 for key in QueryKey.allCases {
-                    if stop { print("\(key.label) · 上一步认证失败，未查询"); continue }
+                    if let skipReason { print("\(key.label) · \(skipReason)，未查询"); continue }
                     let before = await (cloud.requests, cloud.pages)
                     do {
                         let rows = try await cloud.fetch(key, day: day)
@@ -47,7 +49,8 @@ private final class Runner: NSObject, NSApplicationDelegate {
                         let reason = error as? MiAPIError ?? .network
                         print("\(key.label) · 未完成：\(reason.label)")
                         switch reason {
-                        case .auth, .http(401), .http(403), .service(401), .service(403), .service(70016): stop = true
+                        case .auth, .http(401), .http(403), .service(401), .service(403), .service(70016): skipReason = "上一步认证失败"
+                        case .http(429), .service(429): skipReason = "小米服务已限流"
                         default: break
                         }
                     }

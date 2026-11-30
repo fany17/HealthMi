@@ -41,7 +41,7 @@ def main():
         generated.write_text(f"import Foundation\nenum MiParser {{\n{parsers}\n}}\nextension TypeMapper {{\n{mappers}\n}}\nenum Wire {{\n{wire}\n}}\n")
         files = [generated, APP / "MiFitness/MiModels.swift", APP / "MiFitness/MiRegion.swift",
                  APP / "MiFitness/MiPagination.swift", HERE / "Diagnosis.swift", HERE / "Export.swift", HERE / "Checks.swift"]
-        flags = ["-swift-version", "5", "-O", "-parse-as-library"]
+        flags = ["-swift-version", "5", "-O", "-whole-module-optimization", "-parse-as-library"]
         if args.core_test:
             flags.append("-DCORE_CHECK")
         else:

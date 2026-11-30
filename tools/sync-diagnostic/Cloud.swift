@@ -77,7 +77,7 @@ actor ReadOnlyCloud {
             guard names.contains("serviceToken") || names.contains("miothealth_serviceToken") else { throw MiAPIError.auth }
             let header = HTTPCookie.requestHeaderFields(with: accepted)["Cookie"] ?? ""
             guard !header.isEmpty else { throw MiAPIError.auth }
-            return ReadOnlyCloud(grant, region: region, cookies: header)
+            return ReadOnlyCloud(grant, region: region, cookies: header, protocols: protocols)
         }
         throw MiAPIError.invalidResponse("callback")
     }
