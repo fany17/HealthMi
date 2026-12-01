@@ -235,12 +235,12 @@ import Foundation
         let newer = older.addingTimeInterval(86400)
         let twoDays = try SyncDateRange(start: older, end: newer, timeZone: zone)
         let secondDay = try SyncDateRange(start: newer, end: newer, timeZone: zone)
-        let full = try SleepPull.window(for: twoDays, now: today)
+        let fullWindow = try SleepPull.window(for: twoDays, now: today)
         let narrow = try SleepPull.window(for: secondDay, now: today)
         let firstNight = try sleepItem(older.addingTimeInterval(7200))
         let recoveredNight = try sleepItem(newer.addingTimeInterval(7200))
         let asymmetric = MiAPIClient()
-        await asymmetric.returnRows([firstNight], for: full)
+        await asymmetric.returnRows([firstNight], for: fullWindow)
         await asymmetric.returnRows([firstNight, recoveredNight], for: narrow)
         let recoveredStore = VirtualStore()
         let checkedEngine = SyncEngine(client: asymmetric, writer: HealthWriter(store: recoveredStore), timeZone: zone)
@@ -249,11 +249,11 @@ import Foundation
                                                     forceBackfill: true, range: twoDays, now: today)
         let calls = await asymmetric.windows
         check("backfill checks the missing wake day and writes both nights", calls == [
-            full.startTime...full.endTime, narrow.startTime...narrow.endTime] && recovered.added == 2)
+            fullWindow.startTime...fullWindow.endTime, narrow.startTime...narrow.endTime] && recovered.added == 2)
         await checkedEngine.beginRun(background: false, incremental: false)
-        let repeated = try await checkedEngine.sync(type: .sleep, highWater: nil, backfillDays: 2,
+        let repeatedBackfill = try await checkedEngine.sync(type: .sleep, highWater: nil, backfillDays: 2,
                                                    forceBackfill: true, range: twoDays, now: today)
-        check("repeat backfill retains one copy per recovered stage", repeated.fetched == 2 && recoveredStore.samples.count == 2)
+        check("repeat backfill retains one copy per recovered stage", repeatedBackfill.fetched == 2 && recoveredStore.samples.count == 2)
         print("\(count - failed)/\(count) engine scenarios passed")
         if failed > 0 { exit(1) }
     }
