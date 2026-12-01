@@ -123,7 +123,90 @@ enum AppPullCheck {
                   "真正成功的空页可续跑，昨天和今天继续回看")
         try check(good.pending(scope: "fixture", type: .sleep, range: month, now: now) == [month],
                   "成功分段与失败范围独立")
+        try await checkSleepReports(transport: transport, month: month, now: now, store: store)
+    }
 
+    private static func checkSleepReports(transport: URLSession, month: SyncDateRange, now: Date,
+                                          store: BackfillProgressStore) async throws {
+        let api = MiAPIClient(fixtureSession: transport, fixtureCookie: FixtureProtocol.PullCase.sleepReports.cookie)
+        let reports = try await api.fetchSleepDailyReports(in: month)
+        let counts = await api.requestCounts()
+        try check(reports.count == 2 && counts.pages == 2 && counts.rawRows == 0,
+                  "睡眠日报用秒级 UTC 日期边界、daily_report 标签和 next_key 读取全部页")
+        let dstDate = ISO8601DateFormatter().date(from: "2025-11-02T20:00:00Z")!
+        let dst = try SyncDateRange(start: dstDate, end: dstDate,
+                                   timeZone: TimeZone(identifier: "America/Los_Angeles")!, now: now)
+        let reportBounds = SleepPull.reportWindow(for: dst)
+        try check(dst.endTime - dst.startTime + 1 == 25 * 3600 && reportBounds.end - reportBounds.start == 86400 &&
+                  reportBounds.end == Int(ISO8601DateFormatter().date(from: "2025-11-02T00:00:00Z")!.timeIntervalSince1970),
+                  "夏令时 25 小时的本地日期仍使用正确的 UTC 日报日期")
+        let bad = MiAPIClient(fixtureSession: transport, fixtureCookie: FixtureProtocol.PullCase.failedReportPage.cookie)
+        do {
+            _ = try await bad.fetchSleepDailyReports(in: month)
+            throw FailedCheck(description: "日报第二页失败仍成功")
+        } catch MiAPIError.invalidResponse { try check(true, "日报后续页异常不得当成完整结果") }
+
+        func row(_ time: Int, _ value: [String: Any]) throws -> MiItem {
+            MiItem(time: time, zoneOffset: 28800, zoneName: "Asia/Shanghai", sid: "fixture-sensor", key: "sleep",
+                   category: nil, valueData: try JSONSerialization.data(withJSONObject: value))
+        }
+        let days = [FixtureProtocol.firstSecond, FixtureProtocol.targetDay]
+        let complete = try days.map { day in
+            try row(day + 3600, ["bedtime": day + 1800, "wake_up_time": day + 3600,
+                "items": [["start_time": day + 1800, "end_time": day + 3600, "state": 2]]])
+        }
+        try SleepPull.validateReports(reports, against: complete, in: month)
+        try check(true, "日报与完整原始分期一致时通过，不重复施加时区偏移")
+        func reject(_ reports: [MiItem], _ items: [MiItem], _ title: String) throws {
+            do {
+                try SleepPull.validateReports(reports, against: items, in: month)
+                throw FailedCheck(description: title)
+            } catch MiAPIError.invalidResponse { try check(true, title) }
+        }
+        try reject(reports, [], "日报证明有睡眠时，原始空列表不再视为成功")
+        try reject(reports, [complete[0]], "其他日期有完整睡眠也不能掩盖缺失日")
+        let day = FixtureProtocol.targetDay
+        let summary = try row(day + 3600, ["bedtime": day + 1800, "wake_up_time": day + 3600, "items": []])
+        try reject(reports, [complete[0], summary], "仅有卧床概要不能满足日报中的详细分期")
+        let partial = try row(day + 3600, ["bedtime": day + 1800, "wake_up_time": day + 3600,
+            "items": [["start_time": day + 1800, "end_time": day + 2700, "state": 2]]])
+        try reject(reports, [complete[0], partial, partial], "重复的半段分期不能相加伪装成完整分期")
+        let napReport = try row(day + 8 * 3600, ["total_duration": 30, "segment_details": [[
+            "bedtime": day + 1800, "wake_up_time": day + 3600, "timezone": 32,
+            "sleep_deep_duration": 0, "sleep_light_duration": 0, "sleep_rem_duration": 0]]])
+        try SleepPull.validateReports([napReport], against: [summary], in: month)
+        try check(true, "真实无分期小睡且有对应原始会话时允许完成")
+        let unknownReport = try row(day + 8 * 3600, ["total_duration": 30])
+        try reject([unknownReport], complete, "日报缺少会话范围时不能凭总时长猜测分期完整")
+        let oneDay = try SyncDateRange(start: month.start, end: month.start, timeZone: month.timeZone, now: now)
+        try SleepPull.validateReports(reports, against: [complete[0]], in: oneDay)
+        try check(true, "选择单日时忽略其他日期的日报，不误报范围外缺失")
+        try SleepPull.validateReports([], against: [], in: month)
+        try check(true, "两个接口均为空时不凭空宣称缺少睡眠")
+
+        do {
+            try await BackfillRunner.run(range: month, type: .sleep, scope: "reports", store: store, now: now) { part in
+                try SleepPull.validateReports(reports, against: [], in: part)
+            } completed: { _ in }
+            throw FailedCheck(description: "已知缺失仍保存了完成进度")
+        } catch let error as BackfillFailure {
+            guard case MiAPIError.invalidResponse = error.underlying else { throw error }
+            try check(store.pending(scope: "reports", type: .sleep, range: month, now: now) == [month],
+                      "日报确认缺失后整段保持待重试，不能写入成功进度")
+        }
+        let legacyURL = FileManager.default.temporaryDirectory.appendingPathComponent("report-migration-\(UUID())/progress.json")
+        defer { try? FileManager.default.removeItem(at: legacyURL.deletingLastPathComponent()) }
+        let legacy = try BackfillProgressStore(url: legacyURL)
+        for type in [SyncDataType.sleep, .heartRate] {
+            try legacy.record(scope: "fixture", type: type, range: oneDay, now: now)
+        }
+        var document = try JSONSerialization.jsonObject(with: Data(contentsOf: legacyURL)) as! [String: Any]
+        document["version"] = 5
+        try JSONSerialization.data(withJSONObject: document).write(to: legacyURL)
+        let migrated = try BackfillProgressStore(url: legacyURL)
+        try check(migrated.pending(scope: "fixture", type: .sleep, range: oneDay, now: now) == [oneDay] &&
+                  migrated.pending(scope: "fixture", type: .heartRate, range: oneDay, now: now).isEmpty,
+                  "旧版未核对日报的睡眠完成记录重开，心率进度保留")
     }
 
     private static func check(_ condition: Bool, _ description: String) throws {

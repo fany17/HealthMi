@@ -246,6 +246,28 @@ actor MiAPIClient {
                              splitOnLimit: splitIncremental || (paddedSingleDay && !background))
     }
 
+    /// Daily reports are an independent completeness witness, not a stage timeline.
+    /// Their time keys are UTC midnights of local calendar dates, left-open/right-closed.
+    func fetchSleepDailyReports(in range: SyncDateRange) async throws -> [MiItem] {
+        let bounds = SleepPull.reportWindow(for: range)
+        return try await MiPagination.fetch(delayNanoseconds: pageDelay) { cursor in
+            try await self.fetchSleepReportPage(start: bounds.start, end: bounds.end, cursor: cursor)
+        }
+    }
+
+    private func fetchSleepReportPage(start: Int, end: Int, cursor: String?) async throws -> MiPage {
+        var fields: [String: Any] = ["tag": "daily_report", "key": "sleep", "reverse": true,
+            "limit": 100, "start_time": start, "end_time": end]
+        if let cursor { fields["next_key"] = cursor }
+        let data = try JSONSerialization.data(withJSONObject: fields, options: [.sortedKeys, .withoutEscapingSlashes])
+        let result = try await signedRequest(path: "/app/v1/data/get_aggregated_fitness_data_by_time",
+                                            dataString: String(decoding: data, as: UTF8.self))
+        let page = try MiPage.decode(result: result, listKey: "data_list", makeItem: Self.makeItem)
+        // Verification reports are not raw samples entering the mapping pipeline.
+        metrics.page(rows: 0)
+        return page
+    }
+
     /// 拉取运动记录（对应 `_fetch_sport_records_by_time`）。
     func fetchSportRecords(startTime: Int, endTime: Int) async throws -> [MiItem] {
         try await fetchPages(key: "sport", startTime: startTime, endTime: endTime, sport: true,

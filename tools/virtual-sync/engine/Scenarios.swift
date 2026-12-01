@@ -254,6 +254,45 @@ import Foundation
         let repeatedBackfill = try await checkedEngine.sync(type: .sleep, highWater: nil, backfillDays: 2,
                                                    forceBackfill: true, range: twoDays, now: today)
         check("repeat backfill retains one copy per recovered stage", repeatedBackfill.fetched == 2 && recoveredStore.samples.count == 2)
+
+        // A second, independent cloud collection can prove that an empty raw
+        // response is incomplete. No HealthKit mutation may precede this check.
+        let reportTime = SleepPull.reportWindow(for: secondDay).end
+        let reportValue = try JSONSerialization.data(withJSONObject: ["total_duration": 60, "segment_details": [[
+            "bedtime": Int(newer.timeIntervalSince1970) + 7200,
+            "wake_up_time": Int(newer.timeIntervalSince1970) + 10800,
+            "sleep_deep_duration": 60, "sleep_light_duration": 0, "sleep_rem_duration": 0
+        ]]])
+        let report = MiItem(time: reportTime, zoneOffset: nil, zoneName: nil, sid: "synthetic", key: "sleep",
+                            category: nil, valueData: reportValue)
+        let incompleteAPI = MiAPIClient(items: [firstNight])
+        await incompleteAPI.returnSleepReports([report])
+        let guardedStore = VirtualStore()
+        guardedStore.samples = [foreign, outside]
+        let guardedEngine = SyncEngine(client: incompleteAPI, writer: HealthWriter(store: guardedStore), timeZone: zone)
+        await guardedEngine.beginRun(background: false, incremental: false)
+        var rejected = false
+        do {
+            _ = try await guardedEngine.sync(type: .sleep, highWater: nil, backfillDays: 2,
+                                             forceBackfill: true, range: twoDays, now: today)
+        } catch MiAPIError.invalidResponse { rejected = true }
+        check("report-confirmed missing night fails before any HealthKit save or delete",
+              rejected && guardedStore.events.isEmpty && guardedStore.samples.map(\.uuid) == [foreign.uuid, outside.uuid])
+        let rawCalls = await incompleteAPI.windows.count
+        _ = try await guardedEngine.sync(type: .hrv, highWater: nil, backfillDays: 2,
+                                          forceBackfill: true, range: twoDays, now: today)
+        check("sleep report gap does not discard valid shared raw data for other types",
+              await incompleteAPI.windows.count == rawCalls)
+        await incompleteAPI.returnRows([firstNight, recoveredNight], for: fullWindow)
+        await guardedEngine.beginRun(background: false, incremental: false)
+        let repaired = try await guardedEngine.sync(type: .sleep, highWater: nil, backfillDays: 2,
+                                                    forceBackfill: true, range: twoDays, now: today)
+        check("after cloud details arrive a fresh run retries and writes both nights", repaired.added == 2)
+        await incompleteAPI.returnRows([], for: fullWindow)
+        await guardedEngine.beginRun(background: true)
+        let incremental = try await guardedEngine.sync(type: .sleep, highWater: nil, backfillDays: 2,
+                                                       range: twoDays, now: today)
+        check("background incremental does not add report verification or full backfill work", incremental.added == 0)
         print("\(count - failed)/\(count) engine scenarios passed")
         if failed > 0 { exit(1) }
     }

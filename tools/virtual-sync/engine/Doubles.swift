@@ -76,6 +76,12 @@ actor MiAPIClient {
         return items.filter { ($0.time ?? 0) >= startTime && ($0.time ?? 0) <= endTime }
     }
     func fetchSportRecords(startTime: Int, endTime: Int) async throws -> [MiItem] { [] }
+    private var sleepReports: [MiItem] = []
+    func returnSleepReports(_ rows: [MiItem]) { sleepReports = rows }
+    func fetchSleepDailyReports(in range: SyncDateRange) async throws -> [MiItem] {
+        if failure { throw VirtualError.fetch }
+        return sleepReports
+    }
     static func dayStartEpoch(of day: Date) -> Int {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(secondsFromGMT: 8 * 3600)!

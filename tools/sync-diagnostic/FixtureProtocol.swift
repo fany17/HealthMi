@@ -11,6 +11,7 @@ final class FixtureProtocol: URLProtocol {
         case empty = "service"
         case records, missingList, malformedList, invalidMore, failedSecondPage, denseMonth
         case malformedRow, invalidRowTime, denseSleepDays
+        case sleepReports, failedReportPage
 
         var cookie: String { "serviceToken=fixture-\(rawValue)" }
     }
@@ -28,13 +29,15 @@ final class FixtureProtocol: URLProtocol {
                 try replyToLogin(path: url.path, query: url.query)
                 return
             }
-            guard url.host == "hlth.io.mi.com", ["/app/v1/data/get_fitness_data_by_time", "/app/v1/data/get_sport_records_by_time"].contains(url.path),
+            guard url.host == "hlth.io.mi.com", ["/app/v1/data/get_fitness_data_by_time", "/app/v1/data/get_sport_records_by_time",
+                                                "/app/v1/data/get_aggregated_fitness_data_by_time"].contains(url.path),
                   request.httpMethod == "POST",
                   let cookie = request.value(forHTTPHeaderField: "Cookie"),
                   let scenario = PullCase.allCases.first(where: { $0.cookie == cookie })
             else { throw FixtureError.unexpectedRequest }
             let (query, key) = try decodeRequest(path: url.path)
-            var result = try makePage(query, scenario: scenario)
+            var result = try url.path.hasSuffix("get_aggregated_fitness_data_by_time")
+                ? makeReportPage(query, scenario: scenario) : makePage(query, scenario: scenario)
             if url.path.hasSuffix("get_sport_records_by_time") { result["sport_records"] = result.removeValue(forKey: "data_list") }
             let plain = try JSONSerialization.data(withJSONObject: ["code": 0, "result": result])
             reply(200, [:], Data(MiCrypto.rc4Crypt(key: key, payload: Array(plain))).base64EncodedData())
@@ -151,6 +154,29 @@ final class FixtureProtocol: URLProtocol {
             if more { page["next_key"] = "fixture-\(next)" }
             return page
         }
+    }
+
+    private func makeReportPage(_ query: [String: Any], scenario: PullCase) throws -> [String: Any] {
+        // Report dates are floating UTC midnights, in seconds, with (start, end].
+        guard query["tag"] as? String == "daily_report", query["key"] as? String == "sleep",
+              query["start_time"] as? Int == Self.firstSecond + 8 * 3600 - 86400,
+              query["end_time"] as? Int == Self.afterLastDay + 8 * 3600 - 86400,
+              query["reverse"] as? Bool == true, query["limit"] as? Int == 100
+        else { throw FixtureError.unexpectedRequest }
+        let secondPage = query["next_key"] != nil
+        if secondPage {
+            guard query["next_key"] as? String == "fixture-report" else { throw FixtureError.unexpectedCursor }
+            if scenario == .failedReportPage { return ["has_more": false] }
+        }
+        let day = secondPage ? Self.firstSecond : Self.targetDay
+        let report: [String: Any] = ["time": day + 8 * 3600, "key": "sleep", "sid": "fixture-sensor",
+            "value": ["total_duration": 30, "segment_details": [[
+                "bedtime": day + 1800, "wake_up_time": day + 3600,
+                "sleep_deep_duration": 30, "sleep_light_duration": 0, "sleep_rem_duration": 0
+            ]]]]
+        var page: [String: Any] = ["data_list": [report], "has_more": !secondPage]
+        if !secondPage { page["next_key"] = "fixture-report" }
+        return page
     }
 
     private static func records(_ kind: String) throws -> [(time: Int, row: [String: Any])] {

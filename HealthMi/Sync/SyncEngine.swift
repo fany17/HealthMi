@@ -81,6 +81,13 @@ actor SyncEngine {
                 }
                 items = SleepPull.union(items, additional)
             }
+            // Keep valid raw rows available to HRV/respiratory rate even if the
+            // independent sleep-completeness check fails for this same window.
+            sleepCache = (startTime, endTime, items, false)
+            if verifyDays {
+                let reports = try await client.fetchSleepDailyReports(in: range)
+                try SleepPull.validateReports(reports, against: items, in: range)
+            }
             sleepCache = (startTime, endTime, items, verifyDays)
             return items
         } catch {
