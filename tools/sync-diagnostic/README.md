@@ -2,7 +2,9 @@
 
 ## Windows 上的睡眠专用核对
 
-在安装了 Edge 的 Windows 电脑使用 Python 3.11+，依赖为 playwright、httpx、pydantic 2 和 tzdata。运行以下命令后在弹出的小米官方窗口登录。默认仅查询指定起床日及相邻日，加上 `--month` 会用同一会话额外查询该月和边界日。程序逐页校验并在内存比较目标日起床的原始行，只输出计数。失去连接、取消或分页异常时，未完成的窗口不能据此判断为空。
+在安装了 Edge 的 Windows 电脑使用 Python 3.11+，依赖为 playwright、httpx、pydantic 2 和 tzdata。安装 keyring 后，小米发放运动健康服务会话时，程序将它按区域保存在本机当前用户的 Windows 凭据管理器。后续检查优先复用，网络中断后也可用同一会话重试。切换账号可加 `--fresh-login`。缓存仅含运动健康服务所需的凭据。
+
+默认仅查询指定起床日及相邻日，加上 `--month` 会用同一会话额外查询该月和边界日。程序逐页校验并在内存比较目标日起床的原始行，只输出计数。失去连接、取消或分页异常时，未完成的窗口不能据此判断为空。
 
 ```powershell
 python tools/sync-diagnostic/pc_sleep.py --region cn --date 2025-11-12 --month

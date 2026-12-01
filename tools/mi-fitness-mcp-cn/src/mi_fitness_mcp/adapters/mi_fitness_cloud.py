@@ -48,7 +48,7 @@ class MiFitnessAuthenticationError(RuntimeError):
 
 def _is_authentication_error(code: Any, message: str) -> bool:
     normalized = message.casefold()
-    return code in {401, 403, -6, -10001} or any(
+    return code in {401, 403, 70016, -6, -10001} or any(
         marker in normalized for marker in AUTH_ERROR_MARKERS
     )
 

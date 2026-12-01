@@ -104,6 +104,7 @@ async def test_connect_failure_closes_client(monkeypatch):
 
 def test_authentication_error_detection():
     assert _is_authentication_error(401, "denied")
+    assert _is_authentication_error(70016, "")
     assert _is_authentication_error(0, "session expired")
     assert _is_authentication_error(-10001, "unknown")
     assert not _is_authentication_error(500, "temporary server failure")

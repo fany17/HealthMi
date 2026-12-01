@@ -14,10 +14,10 @@ from urllib.parse import urljoin, urlsplit
 from zoneinfo import ZoneInfo
 
 import httpx
-from playwright.async_api import async_playwright
+from playwright.async_api import Error as BrowserError, async_playwright
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "mi-fitness-mcp-cn" / "src"))
-from mi_fitness_mcp.adapters.mi_fitness_cloud import MiFitnessCloudAdapter
+from mi_fitness_mcp.adapters.mi_fitness_cloud import MiFitnessAuthenticationError, MiFitnessCloudAdapter
 
 LOGIN = "https://account.xiaomi.com/pass/serviceLogin?sid=miothealth"
 SERVICE = "/app/v1/data/get_fitness_data_by_time"
@@ -31,10 +31,54 @@ class CheckError(Exception):
     """Only caller-authored, shareable messages."""
 
 
+class ExpiredService(CheckError):
+    pass
+
+
+class ServiceCache:
+    """The region's last issued health-service session, protected by Windows."""
+    def __init__(self, region):
+        self.service = "HealthMi.PC.Sleep." + region
+        try:
+            from keyring.backends.Windows import WinVaultKeyring
+            self.vault = WinVaultKeyring()
+            self.vault.persist = "local machine"
+        except (ImportError, NameError):
+            self.vault = None
+
+    def load(self):
+        if self.vault is not None:
+            try:
+                raw = self.vault.get_password(self.service, "service-session")
+                if raw:
+                    secret, cookies = json.loads(raw)
+                    secret = base64.b64decode(secret, validate=True)
+                    if secret and isinstance(cookies, str) and cookies:
+                        return secret, cookies
+            except Exception:
+                print("无法读取本机运动健康服务会话。", flush=True)
+        return None
+
+    def save(self, secret, cookies):
+        if self.vault is not None:
+            try:
+                record = json.dumps([base64.b64encode(secret).decode("ascii"), cookies])
+                self.vault.set_password(self.service, "service-session", record)
+                print("已在 Windows 凭据管理器保存本区域的运动健康服务会话。", flush=True)
+                return
+            except Exception:
+                pass
+        print("本次可继续查询，Windows 凭据管理器未保存服务会话。", flush=True)
+
+
 def trusted(url):
-    parsed = urlsplit(url)
-    host = parsed.hostname or ""
-    return (parsed.scheme == "https" and parsed.port in (None, 443)
+    try:
+        parsed = urlsplit(url)
+        host = parsed.hostname or ""
+        port = parsed.port
+    except ValueError:
+        return False
+    return (parsed.scheme == "https" and port in (None, 443)
             and parsed.username is None and parsed.password is None
             and any(host == domain or host.endswith("." + domain) for domain in ("mi.com", "xiaomi.com")))
 
@@ -47,26 +91,88 @@ async def sign_in():
         try:
             context = await browser.new_context(locale="zh-CN")
             page = await context.new_page()
+            navigation = 0
+            def page_loaded(*_):
+                nonlocal navigation
+                navigation += 1
+            page.on("domcontentloaded", page_loaded)
             await page.goto(LOGIN, wait_until="domcontentloaded", timeout=60000)
             print("等待本人在新窗口完成小米官方登录。", flush=True)
+            attempt = 0
+            next_check = 0.0
+            last_state = None
+            last_notice = None
+            opened_verification = False
             while not page.is_closed():
-                names = {c["name"] for c in await context.cookies([LOGIN])}
-                if {"userId", "passToken"} <= names:
-                    response = await context.request.get(LOGIN + "&_json=true", max_redirects=0)
-                    if response.status != 200:
-                        raise CheckError(f"运动健康登录 HTTP {response.status}")
-                    content = await response.text()
-                    prefix = "&&&START&&&"
-                    if not content.startswith(prefix):
-                        raise CheckError("未取得运动健康服务授权")
-                    grant = json.loads(content[len(prefix):])
-                    if grant.get("ssecurity") and trusted(grant.get("location", "")):
-                        return base64.b64decode(grant["ssecurity"], validate=True), grant["location"]
-                    raise CheckError("小米登录尚未发放有效的运动健康服务授权")
+                cookies = {c["name"]: c["value"] for c in await context.cookies([LOGIN])
+                           if c["domain"].lower().lstrip(".") == "account.xiaomi.com"
+                           and c["name"] in {"userId", "passToken"} and c["value"]}
+                state = (cookies.get("userId"), cookies.get("passToken"), navigation)
+                if state != last_state:
+                    attempt, next_check, last_state = 0, 0.0, state
+                now = asyncio.get_running_loop().time()
+                if len(cookies) == 2 and now >= next_check and attempt < 4:
+                    attempt += 1
+                    verification = None
+                    try:
+                        # Use the same isolated service-login request as the native
+                        # client. Account cookies go only to Xiaomi's account host.
+                        async with httpx.AsyncClient(timeout=15, follow_redirects=False, cookies=cookies) as exchange:
+                            response = await exchange.get(LOGIN + "&_json=true")
+                            grant, verification, notice = grant_status(response.status_code, response.text)
+                        if grant:
+                            print("已取得运动健康服务授权，开始只读查询。", flush=True)
+                            return grant
+                    except (BrowserError, httpx.RequestError):
+                        if page.is_closed():
+                            break
+                        notice = "运动健康登录请求未完成"
+                    if notice != last_notice or attempt == 4:
+                        print(notice + "。已保留登录窗口，如有验证提示请完成，成功页可刷新一次重试。", flush=True)
+                        last_notice = notice
+                    if verification and not opened_verification:
+                        opened_verification = True
+                        try:
+                            await page.goto(verification, wait_until="commit", timeout=60000)
+                        except BrowserError:
+                            if not page.is_closed():
+                                print("小米验证页面未能打开，可在当前窗口刷新重试。", flush=True)
+                    next_check = asyncio.get_running_loop().time() + (3, 10, 30, 60)[attempt - 1]
                 await asyncio.sleep(1)
             raise CheckError("本人关闭了登录窗口，未查询")
         finally:
             await browser.close()
+
+
+def grant_status(status, body):
+    """Return a scoped grant or a local status. Never log account fields or URLs."""
+    prefix = "&&&START&&&"
+    body = body.strip()
+    if status != 200:
+        return None, None, f"运动健康登录 HTTP {status}"
+    try:
+        data = json.loads(body[len(prefix):]) if body.startswith(prefix) else None
+    except ValueError:
+        data = None
+    if not isinstance(data, dict):
+        return None, None, "小米尚未返回可解析的服务授权"
+    verification = data.get("notificationUrl")
+    if not isinstance(verification, str) or not trusted(verification):
+        verification = None
+    code = data.get("code")
+    if code is not None and str(code) != "0":
+        safe_code = str(code) if type(code) in (str, int) and str(code).lstrip("-").isdigit() and len(str(code)) < 12 else "未知"
+        return None, verification, f"运动健康服务状态码 {safe_code}"
+    encoded, location = data.get("ssecurity"), data.get("location")
+    if isinstance(encoded, str) and isinstance(location, str) and trusted(location):
+        try:
+            secret = base64.b64decode(encoded, validate=True)
+        except ValueError:
+            secret = b""
+        if secret:
+            return (secret, location), None, ""
+    return None, verification, ("运动健康授权未就绪（密钥" + ("已返回" if encoded else "缺失")
+                                + "，回调" + ("有效" if isinstance(location, str) and trusted(location) else "缺失或无效") + "）")
 
 
 async def service_login(client, location):
@@ -106,6 +212,13 @@ async def read_sleep(adapter, first, after, zone):
         try:
             result = await adapter._request(target, SERVICE, params)
         except Exception as exc:
+            cause = exc
+            while cause is not None:
+                if isinstance(cause, MiFitnessAuthenticationError) or (
+                    isinstance(cause, httpx.HTTPStatusError) and cause.response.status_code in (401, 403)
+                ):
+                    raise ExpiredService("小米已拒绝当前运动健康服务会话") from None
+                cause = cause.__cause__
             raise CheckError(f"睡眠查询第 {page} 页失败（{type(exc).__name__}），未确认末页") from None
         if not isinstance(result, dict):
             raise CheckError(f"睡眠查询第 {page} 页没有结果对象")
@@ -181,15 +294,28 @@ async def run(args):
     print(f"仅查询睡眠 · {args.region} · {zone} · 起床日 {args.date}", flush=True)
     for name, first, after in windows:
         print(f"{name}查询范围 {first} 至 {after - timedelta(days=1)}（含）", flush=True)
-    secret, location = await sign_in()
-    async with httpx.AsyncClient(timeout=30, follow_redirects=False) as callback:
-        cookies = await service_login(callback, location)
+    cache = ServiceCache(args.region)
+    saved = None if args.fresh_login else cache.load()
     adapter = MiFitnessCloudAdapter(region=args.region)
-    adapter._ssecurity, adapter._cookies = secret, cookies
     async with httpx.AsyncClient(timeout=30, follow_redirects=False) as adapter._client:
+        if saved:
+            adapter._ssecurity, adapter._cookies = saved
+            print("正在复用本机运动健康服务会话。", flush=True)
+            try:
+                first_batch = await read_sleep(adapter, *short, zone)
+            except ExpiredService:
+                print("已保存的服务会话过期，需要重新授权。", flush=True)
+                saved = None
+        if not saved:
+            secret, location = await sign_in()
+            async with httpx.AsyncClient(timeout=30, follow_redirects=False) as callback:
+                cookies = await service_login(callback, location)
+            adapter._ssecurity, adapter._cookies = secret, cookies
+            cache.save(secret, cookies)
+            first_batch = await read_sleep(adapter, *short, zone)
         batches = []
-        for name, first, after in windows:
-            rows, pages = await read_sleep(adapter, first, after, zone)
+        for index, (name, first, after) in enumerate(windows):
+            rows, pages = first_batch if index == 0 else await read_sleep(adapter, first, after, zone)
             batches.append(rows)
             daily, issues = counts(rows, zone)
             print(f"{name} 已到末页 {pages} 页，原始 {len(rows)} 行，无法归日起床 {issues['unassigned_wake']}", flush=True)
@@ -220,6 +346,7 @@ if __name__ == "__main__":
     cli.add_argument("--date", type=date.fromisoformat, required=True)
     cli.add_argument("--region", choices=ZONES, default="cn")
     cli.add_argument("--month", action="store_true")
+    cli.add_argument("--fresh-login", action="store_true", help="Use the official login window to switch accounts")
     built = Path(__file__).resolve().parents[2] / "build" / "pc" / "SleepReplay.exe"
     cli.add_argument("--replay", type=Path, default=built if built.is_file() else None,
                      help="Local Swift sleep replay executable (auto-detects build/pc/SleepReplay.exe)")
