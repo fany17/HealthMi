@@ -7,6 +7,7 @@ import base64
 import calendar
 import json
 import sys
+import time as clock
 from collections import Counter
 from datetime import date, datetime, time, timedelta
 from pathlib import Path
@@ -119,16 +120,23 @@ async def sign_in():
                         # client. Account cookies go only to Xiaomi's account host.
                         async with httpx.AsyncClient(timeout=15, follow_redirects=False, cookies=cookies) as exchange:
                             response = await exchange.get(LOGIN + "&_json=true")
-                            grant, verification, notice = grant_status(response.status_code, response.text)
+                            grant, verification, notice = grant_status(
+                                response.status_code, response.text, response.headers.get("extension-pragma", ""))
                         if grant:
-                            print("已取得运动健康服务授权，开始只读查询。", flush=True)
-                            return grant
+                            async with httpx.AsyncClient(timeout=30, follow_redirects=False) as callback:
+                                session = await service_login(callback, *grant)
+                            print("已取得运动健康服务会话，开始只读查询。", flush=True)
+                            return session
+                    except CheckError as exc:
+                        notice = str(exc)
                     except (BrowserError, httpx.RequestError):
                         if page.is_closed():
                             break
                         notice = "运动健康登录请求未完成"
-                    if notice != last_notice or attempt == 4:
-                        print(notice + "。已保留登录窗口，如有验证提示请完成，成功页可刷新一次重试。", flush=True)
+                    if attempt == 4 and not verification:
+                        raise CheckError(f"{notice}。已停止，尚未请求睡眠接口。")
+                    if notice != last_notice:
+                        print(notice + "。如小米页面提示验证，请在该页面完成。", flush=True)
                         last_notice = notice
                     if verification and not opened_verification:
                         opened_verification = True
@@ -144,14 +152,95 @@ async def sign_in():
             await browser.close()
 
 
-def grant_status(status, body):
+def service_key(encoded):
+    try:
+        return base64.b64decode(encoded, validate=True) if isinstance(encoded, str) else b""
+    except ValueError:
+        return b""
+
+
+def header_key(pragma):
+    if not pragma:
+        return b""
+    try:
+        fields = json.loads(pragma)
+    except (TypeError, ValueError):
+        return b""
+    return service_key(fields.get("ssecurity")) if isinstance(fields, dict) else b""
+
+
+async def qr_sign_in():
+    """Use Xiaomi's own Mi Fitness QR consent flow. Only the health session is retained."""
+    callback = "https://sts-hlth.io.mi.com/healthapp/sts"
+    params = {"sid": "miothealth", "qs": "%3Fsid%3Dmiothealth%26_json%3Dtrue",
+              "callback": callback, "_locale": "zh_CN", "_qrsize": "480", "_hasLogo": "true"}
+    async with httpx.AsyncClient(timeout=20, follow_redirects=False) as client, async_playwright() as pw:
+        browser = await pw.chromium.launch(channel="msedge", headless=False)
+        try:
+            page = await browser.new_page()
+            while not page.is_closed():
+                params["_dc"] = str(int(clock.time() * 1000))
+                response = await client.get("https://account.xiaomi.com/longPolling/loginUrl", params=params)
+                if response.status_code != 200:
+                    raise CheckError(f"小米扫码授权启动失败（HTTP {response.status_code}）")
+                fields = json.loads(response.text.removeprefix("&&&START&&&"))
+                qr, poll, ttl = fields.get("qr"), fields.get("lp"), fields.get("timeout")
+                if (fields.get("code") != 0 or not isinstance(ttl, int) or not 1 <= ttl <= 900
+                        or not all(isinstance(url, str) and trusted(url) for url in (qr, poll))
+                        or urlsplit(qr).hostname != "account.xiaomi.com"
+                        or not urlsplit(poll).hostname.endswith(".account.xiaomi.com")):
+                    raise CheckError("小米没有提供有效的运动健康扫码授权")
+                img = await client.get(qr)
+                if img.status_code != 200 or not img.content.startswith(b"\x89PNG\r\n\x1a\n"):
+                    raise CheckError("小米二维码图片未能加载")
+                image = base64.b64encode(img.content).decode("ascii")
+                await page.set_content('<html lang="zh-CN"><meta charset="utf-8"><title>HealthMi · 小米扫码确认</title>'
+                    '<main style="text-align:center;font:20px system-ui"><h2>小米运动健康 · 只读睡眠核对</h2>'
+                    '<p>用已登录的小米扫码功能扫描，并在手机上确认。</p>'
+                    f'<img width="350" alt="小米账号官方授权二维码" src="data:image/png;base64,{image}">'
+                    '<p>二维码由小米账号服务提供，过期会自动更新。</p></main></html>')
+                await page.bring_to_front()
+                print(f"小米官方二维码已就绪（有效 {ttl} 秒），等待手机确认。", flush=True)
+                # A closed window cancels even if the provider is still holding the long poll.
+                polling = asyncio.create_task(client.get(poll, timeout=ttl + 10))
+                try:
+                    deadline = asyncio.get_running_loop().time() + ttl + 5
+                    while not polling.done() and not page.is_closed() and asyncio.get_running_loop().time() < deadline:
+                        await asyncio.wait({polling}, timeout=1)
+                    if page.is_closed():
+                        raise CheckError("扫码窗口已关闭，未请求睡眠接口")
+                    if not polling.done():
+                        continue
+                    try:
+                        result = polling.result()
+                    except httpx.ReadTimeout:
+                        continue
+                finally:
+                    polling.cancel()
+                    await asyncio.gather(polling, return_exceptions=True)
+                if result.status_code in (408, 504):
+                    continue
+                grant, _, notice = grant_status(result.status_code, result.text, result.headers.get("extension-pragma", ""))
+                if not grant:
+                    raise CheckError(notice + "，未请求睡眠接口")
+                # Keep the account confirmation cookies out of the service callback.
+                async with httpx.AsyncClient(timeout=30, follow_redirects=False) as service:
+                    session = await service_login(service, *grant)
+                print("小米已确认运动健康授权，开始请求睡眠接口。", flush=True)
+                return session
+            raise CheckError("扫码窗口已关闭，未请求睡眠接口")
+        finally:
+            await browser.close()
+
+
+def grant_status(status, body, pragma=""):
     """Return a scoped grant or a local status. Never log account fields or URLs."""
     prefix = "&&&START&&&"
     body = body.strip()
     if status != 200:
         return None, None, f"运动健康登录 HTTP {status}"
     try:
-        data = json.loads(body[len(prefix):]) if body.startswith(prefix) else None
+        data = json.loads(body.removeprefix(prefix))
     except ValueError:
         data = None
     if not isinstance(data, dict):
@@ -164,22 +253,27 @@ def grant_status(status, body):
         safe_code = str(code) if type(code) in (str, int) and str(code).lstrip("-").isdigit() and len(str(code)) < 12 else "未知"
         return None, verification, f"运动健康服务状态码 {safe_code}"
     encoded, location = data.get("ssecurity"), data.get("location")
-    if isinstance(encoded, str) and isinstance(location, str) and trusted(location):
-        try:
-            secret = base64.b64decode(encoded, validate=True)
-        except ValueError:
-            secret = b""
-        if secret:
+    if isinstance(location, str) and location.partition("?")[0] == "http://sts-hlth.io.mi.com/healthapp/sts":
+        location = "https://" + location[len("http://"):]
+    secret = service_key(encoded) or header_key(pragma)
+    if verification:
+        return None, verification, "小米要求在官方页面完成验证"
+    if isinstance(location, str) and trusted(location):
+        # Some verified logins deliver the key on the service callback itself.
+        # A callback alone is not a session. service_login requires both parts.
+        if secret or (str(code) == "0" and urlsplit(location).hostname == "sts-hlth.io.mi.com"):
             return (secret, location), None, ""
     return None, verification, ("运动健康授权未就绪（密钥" + ("已返回" if encoded else "缺失")
                                 + "，回调" + ("有效" if isinstance(location, str) and trusted(location) else "缺失或无效") + "）")
 
 
-async def service_login(client, location):
+async def service_login(client, secret, location):
     for _ in range(6):
         if not trusted(location):
             raise CheckError("服务登录目的地址无效")
         response = await client.get(location, follow_redirects=False)
+        if urlsplit(location).hostname in {"account.xiaomi.com", "sts-hlth.io.mi.com"}:
+            secret = header_key(response.headers.get("extension-pragma", "")) or secret
         if response.is_redirect and response.headers.get("location"):
             location = urljoin(location, response.headers["location"])
             continue
@@ -188,7 +282,9 @@ async def service_login(client, location):
         cookies = {c.name: c.value for c in client.cookies.jar if c.name in COOKIE_NAMES and c.value}
         if not ({"serviceToken", "miothealth_serviceToken"} & cookies.keys()):
             raise CheckError("小米未发放运动健康服务会话")
-        return "; ".join(f"{k}={v}" for k, v in cookies.items())
+        if not secret:
+            raise CheckError("运动健康回调已返回服务 Cookie，但授权正文与回调响应头均未提供有效签名密钥")
+        return secret, "; ".join(f"{k}={v}" for k, v in cookies.items())
     raise CheckError("服务登录跳转次数超限")
 
 
@@ -307,9 +403,7 @@ async def run(args):
                 print("已保存的服务会话过期，需要重新授权。", flush=True)
                 saved = None
         if not saved:
-            secret, location = await sign_in()
-            async with httpx.AsyncClient(timeout=30, follow_redirects=False) as callback:
-                cookies = await service_login(callback, location)
+            secret, cookies = await (qr_sign_in() if args.qr_login else sign_in())
             adapter._ssecurity, adapter._cookies = secret, cookies
             cache.save(secret, cookies)
             first_batch = await read_sleep(adapter, *short, zone)
@@ -347,6 +441,7 @@ if __name__ == "__main__":
     cli.add_argument("--region", choices=ZONES, default="cn")
     cli.add_argument("--month", action="store_true")
     cli.add_argument("--fresh-login", action="store_true", help="Use the official login window to switch accounts")
+    cli.add_argument("--qr-login", action="store_true", help="Authorize Mi Fitness once with Xiaomi's official QR code")
     built = Path(__file__).resolve().parents[2] / "build" / "pc" / "SleepReplay.exe"
     cli.add_argument("--replay", type=Path, default=built if built.is_file() else None,
                      help="Local Swift sleep replay executable (auto-detects build/pc/SleepReplay.exe)")

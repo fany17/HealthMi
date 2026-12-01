@@ -10,6 +10,8 @@
 python tools/sync-diagnostic/pc_sleep.py --region cn --date 2025-11-12 --month
 ```
 
+若网页登录完成后没有建立运动健康会话，可以在同一命令加 `--qr-login`。电脑会显示小米为运动健康服务签发的二维码。使用已登录、支持小米账号扫码的手机应用完成确认。单晚和整月查询共用这一次授权。
+
 有 Swift 工具链时，可在含完整 Git 历史的仓库内运行 `python tools/sync-diagnostic/build_replay.py SleepReplay.exe`，然后在上述命令加上 `--replay .\SleepReplay.exe`。`build/pc/SleepReplay.exe` 会自动识别。回放程序从标准输入读取同一批记录，在本机比较首发逐行映射、1.3.2 的两种筛选顺序与工作区代码。Mac 使用 `run.command --sleep-only --region cn --date 2025-11-12` 时也只请求睡眠。Apple 健康的实际写入与读回需要在手机验证。
 
 

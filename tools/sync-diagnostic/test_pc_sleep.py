@@ -11,7 +11,7 @@ import pc_sleep as pc
 
 
 class SleepLoginTests(unittest.IsolatedAsyncioTestCase):
-    args = SimpleNamespace(date=date(2025, 11, 12), region="cn", month=True, fresh_login=False, replay=None)
+    args = SimpleNamespace(date=date(2025, 11, 12), region="cn", month=True, fresh_login=False, qr_login=False, replay=None)
     session = (b"fixture", "serviceToken=fixture")
     callback = "https://sts-hlth.io.mi.com/healthapp/sts"
 
@@ -19,9 +19,7 @@ class SleepLoginTests(unittest.IsolatedAsyncioTestCase):
         self.cache = self.enterContext(patch.object(pc, "ServiceCache")).return_value
         self.cache.load.return_value = self.session
         self.login = self.enterContext(patch.object(pc, "sign_in", new_callable=AsyncMock))
-        self.login.return_value = (self.session[0], self.callback)
-        self.connect = self.enterContext(patch.object(pc, "service_login", new_callable=AsyncMock))
-        self.connect.return_value = self.session[1]
+        self.login.return_value = self.session
         self.fetch = self.enterContext(patch.object(pc, "read_sleep", new_callable=AsyncMock))
         self.fetch.return_value = ([], 1)
         self.enterContext(redirect_stdout(StringIO()))
@@ -54,7 +52,7 @@ class SleepLoginTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_incomplete_service_callback_never_cached(self):
         self.cache.load.return_value = None
-        self.connect.side_effect = pc.CheckError()
+        self.login.side_effect = pc.CheckError()
         with self.assertRaises(pc.CheckError):
             await pc.run(self.args)
         self.cache.save.assert_not_called()
@@ -82,6 +80,9 @@ class GrantTests(unittest.TestCase):
             self.assertNotIn(callback, notice)
             self.assertNotIn("private-error", notice)
         self.assertIsNone(pc.grant_status(503, "")[0])
+        self.assertEqual(pc.grant_status(200, json.dumps(dict(code=0, location=callback)),
+                         '{"ssecurity":"dGVzdA=="}')[0], (b"test", callback))
+        self.assertEqual(grant(code=0, location=callback.replace("https:", "http:"))[0], (b"", callback))
 
     def test_windows_cache_uses_only_service_session(self):
         cache = pc.ServiceCache("cn")
@@ -96,12 +97,46 @@ class GrantTests(unittest.TestCase):
 
 
 class SleepResponseTests(unittest.IsolatedAsyncioTestCase):
+    async def test_qr_consent_checks_the_service_before_returning(self):
+        qr = "https://account.xiaomi.com/qr/fixture"
+        poll = "https://ak.lp.account.xiaomi.com/fixture"
+        callback = "https://sts-hlth.io.mi.com/healthapp/sts"
+        def transport(request):
+            if request.url.path == "/longPolling/loginUrl":
+                self.assertEqual(request.url.params["sid"], "miothealth")
+                return httpx.Response(200, json=dict(code=0, qr=qr, lp=poll, timeout=300))
+            if str(request.url) == qr:
+                return httpx.Response(200, content=b"\x89PNG\r\n\x1a\nfixture")
+            if str(request.url) == poll:
+                return httpx.Response(200, json=dict(code=0, location=callback),
+                                      headers={"set-cookie": "passToken=private; Domain=.xiaomi.com; Secure"})
+            self.assertEqual(str(request.url), callback)
+            self.assertNotIn("passToken", request.headers.get("cookie", ""))
+            return httpx.Response(200, headers={"extension-pragma": '{"ssecurity":"dGVzdA=="}',
+                                                "set-cookie": "serviceToken=fixture; Secure; Path=/"})
+        client = httpx.AsyncClient
+        def exchange(**kwargs):
+            return client(transport=httpx.MockTransport(transport), **kwargs)
+        page, browser = AsyncMock(), AsyncMock()
+        page.is_closed = Mock(return_value=False)
+        browser.new_page.return_value = page
+        driver = MagicMock()
+        driver.__aenter__.return_value = SimpleNamespace(chromium=SimpleNamespace(launch=AsyncMock(return_value=browser)))
+        with patch.object(pc, "async_playwright", return_value=driver), \
+                patch.object(pc.httpx, "AsyncClient", exchange), redirect_stdout(StringIO()):
+            self.assertEqual(await pc.qr_sign_in(), (b"test", "serviceToken=fixture"))
+        self.assertNotIn(poll, page.set_content.await_args.args[0])
+        browser.close.assert_awaited_once()
+
     async def test_verification_and_grant_share_one_browser(self):
         callback = "https://sts-hlth.io.mi.com/healthapp/sts"
         verification = "https://account.xiaomi.com/verify"
         responses = iter([{"code": 70016, "notificationUrl": verification},
                           {"code": 0, "ssecurity": "dGVzdA==", "location": callback}])
         def transport(request):
+            if str(request.url) == callback:
+                self.assertNotIn("passToken", request.headers.get("cookie", ""))
+                return httpx.Response(200, headers={"set-cookie": "serviceToken=fixture; Path=/; Secure"})
             self.assertEqual(request.url.host, "account.xiaomi.com")
             self.assertEqual(request.url.params["sid"], "miothealth")
             self.assertEqual(set(part.split("=")[0].strip() for part in request.headers["cookie"].split(";")),
@@ -126,7 +161,7 @@ class SleepResponseTests(unittest.IsolatedAsyncioTestCase):
         driver.__aenter__.return_value = SimpleNamespace(chromium=chromium)
         with patch.object(pc, "async_playwright", return_value=driver), \
                 patch.object(pc.httpx, "AsyncClient", exchange), redirect_stdout(StringIO()):
-            self.assertEqual(await pc.sign_in(), (b"test", callback))
+            self.assertEqual(await pc.sign_in(), (b"test", "serviceToken=fixture"))
         chromium.launch.assert_awaited_once()
         self.assertEqual([call.args[0] for call in page.goto.await_args_list], [pc.LOGIN, verification])
         browser.close.assert_awaited_once()
