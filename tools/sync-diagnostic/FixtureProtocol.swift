@@ -52,6 +52,9 @@ final class FixtureProtocol: URLProtocol {
                                          "location": "https://account.xiaomi.com/fixture-only"]
             switch String(header.dropFirst(cookiePrefix.count)) {
             case "fixture-success": break
+            case "fixture-header-key":
+                fields.removeValue(forKey: "ssecurity")
+                fields["location"] = "https://account.xiaomi.com/fixture-header-key"
             case "fixture-middle": fields["location"] = "https://account.xiaomi.com/fixture-middle"
             case "fixture-bad-hop": fields["location"] = "https://account.xiaomi.com/fixture-redirect"
             case "fixture-rejected": fields = ["code": 70016]
@@ -66,6 +69,10 @@ final class FixtureProtocol: URLProtocol {
             reply(200, ["Content-Type": "application/json"], Data("&&&START&&&".utf8) + json)
         case "/fixture-only":
             reply(200, ["Set-Cookie": PullCase.empty.cookie + "; Path=/; Secure"], Data())
+        case "/fixture-header-key":
+            let header = try JSONSerialization.data(withJSONObject: ["ssecurity": Self.secret.base64EncodedString()])
+            reply(200, ["Extension-Pragma": String(decoding: header, as: UTF8.self),
+                        "Set-Cookie": PullCase.empty.cookie + "; Path=/; Secure"], Data())
         case "/fixture-middle":
             guard request.value(forHTTPHeaderField: "Cookie")?.contains("passToken=") != true else { throw FixtureError.unexpectedRequest }
             reply(302, ["Set-Cookie": PullCase.empty.cookie + "; Path=/; Secure", "Location": "/fixture-end"], Data())

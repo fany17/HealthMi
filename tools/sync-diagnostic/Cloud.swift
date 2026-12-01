@@ -94,18 +94,18 @@ actor ReadOnlyCloud {
               let fields = MiJSON.object(from: Data(text.dropFirst(prefix.count).utf8))
         else { throw LoginExchangeError.malformedResponse }
         if let code = MiJSON.int(fields["code"]), code != 0 { throw MiAPIError.service(code) }
-        guard let encoded = fields["ssecurity"] as? String,
-              let secret = Data(base64Encoded: encoded), !secret.isEmpty,
-              let location = fields["location"] as? String, let callback = URL(string: location)
+        guard let location = fields["location"] as? String, let callback = URL(string: location)
         else { throw LoginExchangeError.missingFields }
         guard ServiceURL.trusted(callback) else { throw MiAPIError.untrustedDestination }
+        let secret = (fields["ssecurity"] as? String).flatMap { Data(base64Encoded: $0) } ?? MiWebLogin.headerKey(http) ?? Data()
         return HealthGrant(secret: secret, callback: callback)
     }
 
     static func connect(_ grant: HealthGrant, region: MiRegion, protocols: [AnyClass]? = nil) async throws -> ReadOnlyCloud {
         do {
-            let cookies = try await MiWebLogin.serviceCookies(from: grant.callback, protocols: protocols)
-            return ReadOnlyCloud(secret: grant.secret, region: region, cookies: cookies, protocols: protocols)
+            let result = try await MiWebLogin.serviceCredentials(from: grant.callback, key: grant.secret, protocols: protocols)
+            guard let key = result.key, !key.isEmpty else { throw LoginExchangeError.missingFields }
+            return ReadOnlyCloud(secret: key, region: region, cookies: result.cookies, protocols: protocols)
         } catch ServiceCallbackError.destination { throw MiAPIError.untrustedDestination }
           catch ServiceCallbackError.missingCookie { throw MiAPIError.auth }
           catch ServiceCallbackError.hopLimit { throw MiAPIError.invalidResponse("callback") }

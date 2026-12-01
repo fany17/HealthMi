@@ -25,7 +25,7 @@ def prepare(out):
     mapper = APP / "Health/TypeMapper.swift"
     models = APP / "MiFitness/MiModels.swift"
     code = "import Foundation\n"
-    code += "enum MiParser {\n" + methods(parser, ["sleepSessions", "sleepStageName", "valueObject", "firstPositiveTime", "heartRateSamples", "recordDate"]) + "\n}\n"
+    code += "enum MiParser {\n" + methods(parser, ["sleepSessions", "sleepWakeTime", "sleepStageName", "valueObject", "firstPositiveTime", "heartRateSamples", "recordDate"]) + "\n}\n"
     code += "extension TypeMapper {\n" + methods(mapper, ["sleepSamples", "stageValue", "heartRateSample"]) + "\n}\n"
     code += "enum Wire {\n" + methods(APP / "MiFitness/MiAPIClient.swift", ["makeItem", "dataString"]) + "\n}\n"
     oldparser = emit("OriginalParserSource", historic("37408d0", "HealthMi/MiFitness/MiParser.swift"))
@@ -38,7 +38,9 @@ def prepare(out):
     # implementation requires additional dependencies or changes its entry point.
     def pipeline(engine, name, handoff):
         block = engine.split("case .sleep:\n", 1)[1].split("return groupBySampleType(samples)", 1)[0]
-        block = block.split("now: now)\n", 1)[1]
+        fetch, block = block.lstrip().split("\n", 1)
+        if not fetch.startswith("let items = try await fetchSleepData("):
+            raise ValueError("Review the sleep replay after a change to the app fetch path")
         if handoff:
             block = block.replace("MiSleepSession.reconciled", "MiSleepSession.handoffReconciled")
             block = block.replace("TypeMapper.sleepSamples", "TypeMapper.handoffSleepSamples")

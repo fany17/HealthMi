@@ -55,8 +55,7 @@ enum MiParser {
         for item in items {
             let payload = valueObject(item)
             let sleepStart = firstPositiveTime(payload, "bedtime", "device_bedtime", "bed_timestamp")
-            let sleepEnd = firstPositiveTime(payload, "wake_up_time", "device_wake_up_time", "out_bed_timestamp")
-                ?? item.time
+            let sleepEnd = sleepWakeTime(item, payload: payload)
             guard let start = sleepStart, let end = sleepEnd else { continue }
 
             let startAt = Date(timeIntervalSince1970: Double(start))
@@ -98,6 +97,10 @@ enum MiParser {
             ))
         }
         return sessions
+    }
+
+    static func sleepWakeTime(_ item: MiItem, payload: [String: Any]) -> Int? {
+        firstPositiveTime(payload, "wake_up_time", "device_wake_up_time", "out_bed_timestamp") ?? item.time
     }
 
     /// 睡眠 state 编码（实测交叉验证：分段分钟数 = 顶层 sleep_*_duration）：

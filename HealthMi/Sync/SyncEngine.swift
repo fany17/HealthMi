@@ -14,7 +14,7 @@ struct SyncOutcome: Sendable {
 /// 写法与已验证的 Python 工具保持一致：每次按类型从云端拉取时间区间数据，
 /// 用 `HealthWriter` 按 externalID 去重后批量写入 HealthKit。
 actor SyncEngine {
-    private let client: MiAPIClient
+    let client: MiAPIClient
     private let writer: HealthWriter
     private let timeZone: TimeZone
     private var userId: String?
@@ -24,8 +24,9 @@ actor SyncEngine {
 
     /// sleep 数据缓存：sleep、respiratoryRate、hrv 三个类型共享同一份睡眠原始数据，
     /// 避免同一次同步中把 sleep key 下载三遍。按 (startTime, endTime) 命中缓存。
-    private var sleepCache: (startTime: Int, endTime: Int, items: [MiItem])?
+    private var sleepCache: (startTime: Int, endTime: Int, items: [MiItem], verified: Bool)?
     private var sleepFailure: (startTime: Int, endTime: Int, error: Error)?
+    private var verifyBackfillSleep = false
 
     init(client: MiAPIClient = MiAPIClient(), writer: HealthWriter = HealthWriter(), timeZone: TimeZone = MiRegion.current.timeZone) {
         self.client = client
@@ -41,36 +42,50 @@ actor SyncEngine {
 
     func beginRun(background: Bool, incremental: Bool = true) async {
         clearCache()
+        verifyBackfillSleep = !background && !incremental
         await client.beginRun(background: background, incremental: incremental)
     }
 
     func requestCounts() async -> RequestCounts { await client.requestCounts() }
 
     /// 获取睡眠原始数据，带缓存（相同时间窗口只下载一次）。
-    private func fetchSleepData(startTime: Int, endTime: Int, now: Date) async throws -> [MiItem] {
+    private func fetchSleepData(startTime: Int, endTime: Int, now: Date, verify: Bool = false) async throws -> [MiItem] {
         // The cloud filters by row time, while the user selects nights by wake day.
         let calendar = SyncDateRange.calendar(in: timeZone)
         let first = Date(timeIntervalSince1970: Double(startTime))
         let end = Date(timeIntervalSince1970: Double(endTime))
-        let previousDay = calendar.date(byAdding: .day, value: -1, to: first)!
-        let lastCloudDay = min(end.addingTimeInterval(1), calendar.startOfDay(for: now))
-        let afterLastDay = calendar.date(byAdding: .day, value: 1, to: lastCloudDay)!
-        let lower = Int(previousDay.timeIntervalSince1970)
-        let upper = Int(afterLastDay.timeIntervalSince1970) - 1
-        if let cache = sleepCache, cache.startTime == lower, cache.endTime == upper {
+        let range = try SyncDateRange(start: first, end: end, timeZone: timeZone, now: now)
+        let window = try SleepPull.window(for: range, now: now)
+        let lower = window.startTime, upper = window.endTime
+        let verifyDays = verify && verifyBackfillSleep
+        if let cache = sleepCache, cache.startTime == startTime, cache.endTime == endTime, !verifyDays || cache.verified {
             return cache.items
         }
-        if let failure = sleepFailure, failure.startTime == lower, failure.endTime == upper {
+        if let failure = sleepFailure, failure.startTime == startTime, failure.endTime == endTime {
             throw failure.error
         }
         do {
-            let items = try await client.fetchData(key: "sleep", startTime: lower, endTime: upper,
-                                                  paddedSingleDay: calendar.isDate(first, inSameDayAs: end))
-            sleepCache = (lower, upper, items)
+            let singleDay = calendar.isDate(first, inSameDayAs: end)
+            var items = try await client.fetchData(key: "sleep", startTime: lower, endTime: upper,
+                                                   paddedSingleDay: singleDay)
+            if verifyDays && !singleDay {
+                var additional: [MiItem] = []
+                for day in SleepPull.missingStageDays(in: range, items: items) {
+                    try await Task.sleep(nanoseconds: 200_000_000)
+                    let selected = try SyncDateRange(start: day, end: day, timeZone: timeZone, now: now)
+                    let short = try SleepPull.window(for: selected, now: now)
+                    guard short != window else { continue }
+                    let rows = try await client.fetchData(key: "sleep", startTime: short.startTime,
+                                                          endTime: short.endTime, paddedSingleDay: true)
+                    additional.append(contentsOf: rows)
+                }
+                items = SleepPull.union(items, additional)
+            }
+            sleepCache = (startTime, endTime, items, verifyDays)
             return items
         } catch {
             // 同一轮睡眠/呼吸率/HRV 查询失败也复用，避免重复拉到 200 页后再次失败。
-            sleepFailure = (lower, upper, error)
+            sleepFailure = (startTime, endTime, error)
             throw error
         }
     }
@@ -206,7 +221,7 @@ actor SyncEngine {
             return groupBySampleType(samples)
 
         case .sleep:
-            let items = try await fetchSleepData(startTime: startTime, endTime: endTime, now: now)
+            let items = try await fetchSleepData(startTime: startTime, endTime: endTime, now: now, verify: true)
             let sessions = MiSleepSession.waking(MiParser.sleepSessions(items), in: wakeWindow)
             let samples = sessions.flatMap(TypeMapper.sleepSamples)
             return groupBySampleType(samples)

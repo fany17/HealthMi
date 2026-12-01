@@ -64,8 +64,8 @@ final class AppModel {
     /// 已启用的同步类别（持久化到 UserDefaults，默认全部启用）。
     var enabledTypes: Set<SyncDataType> = Set(SyncDataType.allCases)
 
-    private var engine: SyncEngine?
-    private var engineRegion = MiRegion.current
+    private(set) var engine: SyncEngine?
+    private(set) var engineRegion = MiRegion.current
     private var activeTask: Task<SyncRunResult, Never>?
     private var backgroundRun = false
     private static let lastBackgroundTypeKey = "last_attempted_background_type"

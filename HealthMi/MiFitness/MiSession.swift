@@ -71,12 +71,14 @@ enum MiSessionClient {
         }
         // A successful grant can omit a renewed account token. Only the service
         // key and callback are required for signed health queries.
-        guard let encoded = obj["ssecurity"] as? String, let secret = Data(base64Encoded: encoded), !secret.isEmpty,
-              let location = obj["location"] as? String, let callback = URL(string: location)
-        else { throw MiLoginError.badPayload("缺少 ssecurity/location") }
+        guard let location = obj["location"] as? String, let callback = URL(string: location) else {
+            throw MiLoginError.badPayload("缺少运动健康回调地址")
+        }
+        let key = (obj["ssecurity"] as? String).flatMap { Data(base64Encoded: $0) } ?? MiWebLogin.headerKey(http)
         do {
-            let cookies = try await MiWebLogin.serviceCookies(from: callback, protocols: protocols) { metrics?.request() }
-            return MiSessionState(ssecurity: Array(secret), cookies: cookies)
+            let grant = try await MiWebLogin.serviceCredentials(from: callback, key: key, protocols: protocols) { metrics?.request() }
+            guard let secret = grant.key, !secret.isEmpty else { throw MiLoginError.badPayload("运动健康回调未提供服务密钥") }
+            return MiSessionState(ssecurity: Array(secret), cookies: grant.cookies)
         } catch ServiceCallbackError.http(let code) { throw MiAPIError.http(code) }
           catch ServiceCallbackError.missingCookie { throw MiLoginError.badPayload("缺少运动健康服务 Cookie") }
           catch ServiceCallbackError.destination { throw MiLoginError.badPayload("服务回调地址无效") }

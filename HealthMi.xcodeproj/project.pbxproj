@@ -23,6 +23,7 @@
 		73C9763657E92E9ED4E417A7 /* RootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 028389EDD4D2D68BA73947B0 /* RootView.swift */; };
 		75A51F22447D3E7A04D76324 /* DashboardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8507D81902145FAE6F078136 /* DashboardView.swift */; };
 		3BC3B636CD8997537E9AFBB8 /* SleepDialView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6377F61013863A0BDAD2A609 /* SleepDialView.swift */; };
+		2C15847DBA4004DAE65BF40F /* SleepNightAuditView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE4720C9BF5B7F3D6501A734 /* SleepNightAuditView.swift */; };
 		8CA8D47BDDF2A41DF6A631BC /* TypeMapperTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E9E40673AC22486334376C0C /* TypeMapperTests.swift */; };
 		8FEE0DFD3AA172522DCC4CBE /* HealthKitManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 87623416CD8EFC1BDBD2DF0F /* HealthKitManager.swift */; };
 		961972462B2822830BF4E174 /* NotificationManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 600AB680690567A717BABBAD /* NotificationManager.swift */; };
@@ -57,6 +58,8 @@
 		7C226EB89306B1FF705AEE12 /* SyncDateRangeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4E5576074B5BACCA9DFE51F /* SyncDateRangeTests.swift */; };
 		ADE367BB2FFC2DBE3A4C4931 /* BackfillProgressStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = C42E53465193294B3FBEF42C /* BackfillProgressStore.swift */; };
 		1353A33DA146170EAC96B771 /* BackfillRunner.swift in Sources */ = {isa = PBXBuildFile; fileRef = EC8BC7D03C9F2DA7D5BF4440 /* BackfillRunner.swift */; };
+		1E4747A92B22EF036DDCA1B6 /* SleepNightAudit.swift in Sources */ = {isa = PBXBuildFile; fileRef = E3D76E742F2DF0C01D8E8F5E /* SleepNightAudit.swift */; };
+		7739E23F8B68E04AF99F2759 /* SleepPull.swift in Sources */ = {isa = PBXBuildFile; fileRef = E9C4C1E0DC86E7DD289C67C1 /* SleepPull.swift */; };
 		FEE5C2AA3322140E5D3A94C0 /* BackfillScope.swift in Sources */ = {isa = PBXBuildFile; fileRef = ED8E4C21757D497F17465B95 /* BackfillScope.swift */; };
 		5BE2DBC67897F5BBFB59D858 /* BackfillTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 46D84D4F13001D74C0049A08 /* BackfillTests.swift */; };
 /* End PBXBuildFile section */
@@ -95,6 +98,7 @@
 		76B2D77AD6CC548500DB6E71 /* MiWebLoginTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MiWebLoginTests.swift; sourceTree = "<group>"; };
 		8507D81902145FAE6F078136 /* DashboardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DashboardView.swift; sourceTree = "<group>"; };
 		6377F61013863A0BDAD2A609 /* SleepDialView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SleepDialView.swift; sourceTree = "<group>"; };
+		AE4720C9BF5B7F3D6501A734 /* SleepNightAuditView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SleepNightAuditView.swift; sourceTree = "<group>"; };
 		87623416CD8EFC1BDBD2DF0F /* HealthKitManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HealthKitManager.swift; sourceTree = "<group>"; };
 		93422A7058088DE46CF0F1E3 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		958D958B50ADE261F3509087 /* BackgroundSync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackgroundSync.swift; sourceTree = "<group>"; };
@@ -125,6 +129,8 @@
 		F4E5576074B5BACCA9DFE51F /* SyncDateRangeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SyncDateRangeTests.swift; sourceTree = "<group>"; };
 		C42E53465193294B3FBEF42C /* BackfillProgressStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackfillProgressStore.swift; sourceTree = "<group>"; };
 		EC8BC7D03C9F2DA7D5BF4440 /* BackfillRunner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackfillRunner.swift; sourceTree = "<group>"; };
+		E3D76E742F2DF0C01D8E8F5E /* SleepNightAudit.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SleepNightAudit.swift; sourceTree = "<group>"; };
+		E9C4C1E0DC86E7DD289C67C1 /* SleepPull.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SleepPull.swift; sourceTree = "<group>"; };
 		ED8E4C21757D497F17465B95 /* BackfillScope.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackfillScope.swift; sourceTree = "<group>"; };
 		46D84D4F13001D74C0049A08 /* BackfillTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackfillTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -214,6 +220,7 @@
 				4C344C2C58F98273F298F132 /* CredentialStore.swift */,
 				8507D81902145FAE6F078136 /* DashboardView.swift */,
 				6377F61013863A0BDAD2A609 /* SleepDialView.swift */,
+				AE4720C9BF5B7F3D6501A734 /* SleepNightAuditView.swift */,
 				36BD4E363B360409586F110F /* DataExporter.swift */,
 				357201E03D37C07CC38F9D40 /* DayDetailView.swift */,
 				9CFF6B2A1AD8794DD71E6A5B /* HealthMiApp.swift */,
@@ -244,6 +251,8 @@
 				704553F11F8B1B512D420F3B /* SyncRunMetrics.swift */,
 				ED8E4C21757D497F17465B95 /* BackfillScope.swift */,
 				EC8BC7D03C9F2DA7D5BF4440 /* BackfillRunner.swift */,
+				E3D76E742F2DF0C01D8E8F5E /* SleepNightAudit.swift */,
+				E9C4C1E0DC86E7DD289C67C1 /* SleepPull.swift */,
 				C42E53465193294B3FBEF42C /* BackfillProgressStore.swift */,
 				958D958B50ADE261F3509087 /* BackgroundSync.swift */,
 				DEA2A833A9B953A9D0AE4F1C /* MigrationPlan.swift */,
@@ -394,6 +403,8 @@
 			files = (
 				FEE5C2AA3322140E5D3A94C0 /* BackfillScope.swift in Sources */,
 				1353A33DA146170EAC96B771 /* BackfillRunner.swift in Sources */,
+				1E4747A92B22EF036DDCA1B6 /* SleepNightAudit.swift in Sources */,
+				7739E23F8B68E04AF99F2759 /* SleepPull.swift in Sources */,
 				ADE367BB2FFC2DBE3A4C4931 /* BackfillProgressStore.swift in Sources */,
 				3465E350BF2C222EC8B4D567 /* SyncRunMetrics.swift in Sources */,
 				9C1F912A706A728411390BAE /* SyncDateRange.swift in Sources */,
@@ -405,6 +416,7 @@
 				C8137233A321FE206E40F028 /* CredentialStore.swift in Sources */,
 				75A51F22447D3E7A04D76324 /* DashboardView.swift in Sources */,
 				3BC3B636CD8997537E9AFBB8 /* SleepDialView.swift in Sources */,
+				2C15847DBA4004DAE65BF40F /* SleepNightAuditView.swift in Sources */,
 				3B5C38396C47D2B794AB7ECD /* DataExporter.swift in Sources */,
 				C5B2047B22E68C1FADBC9FBB /* DayDetailView.swift in Sources */,
 				8FEE0DFD3AA172522DCC4CBE /* HealthKitManager.swift in Sources */,
@@ -519,7 +531,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 6;
+				CURRENT_PROJECT_VERSION = 7;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -533,7 +545,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				MARKETING_VERSION = 1.3.3;
+				MARKETING_VERSION = 1.3.4;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -581,7 +593,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 6;
+				CURRENT_PROJECT_VERSION = 7;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
@@ -600,7 +612,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				MARKETING_VERSION = 1.3.3;
+				MARKETING_VERSION = 1.3.4;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;

@@ -47,10 +47,17 @@ enum ServiceCallbackError: Error {
 }
 
 extension MiWebLogin {
+    static func headerKey(_ response: HTTPURLResponse) -> Data? {
+        guard let value = response.value(forHTTPHeaderField: "Extension-Pragma"),
+              let fields = MiJSON.object(from: Data(value.utf8)), let encoded = fields["ssecurity"] as? String,
+              let key = Data(base64Encoded: encoded), !key.isEmpty else { return nil }
+        return key
+    }
+
     /// Collect service cookies across the bounded Xiaomi callback chain in an isolated
     /// in-memory jar. The account login cookie never enters this transport.
-    static func serviceCookies(from callback: URL, protocols: [AnyClass]? = nil,
-                               onRequest: @Sendable () -> Void = {}) async throws -> String {
+    static func serviceCredentials(from callback: URL, key: Data?, protocols: [AnyClass]? = nil,
+                                   onRequest: @Sendable () -> Void = {}) async throws -> (key: Data?, cookies: String) {
         let config = URLSessionConfiguration.ephemeral
         config.urlCache = nil
         config.timeoutIntervalForRequest = 15
@@ -59,12 +66,16 @@ extension MiWebLogin {
         let transport = URLSession(configuration: config, delegate: StopRedirects(), delegateQueue: nil)
         defer { transport.invalidateAndCancel() }
         var destination = callback
+        var key = key
         for _ in 0..<6 {
             try Task.checkCancellation()
             guard ServiceURL.trusted(destination) else { throw ServiceCallbackError.destination }
             onRequest()
             let (_, response) = try await transport.data(for: URLRequest(url: destination))
             guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+            if ["account.xiaomi.com", "sts-hlth.io.mi.com"].contains(destination.host?.lowercased() ?? "") {
+                key = headerKey(http) ?? key
+            }
             if let fields = http.allHeaderFields as? [String: String] {
                 let cookies = HTTPCookie.cookies(withResponseHeaderFields: fields, for: destination)
                 jar?.setCookies(cookies, for: destination, mainDocumentURL: destination)
@@ -83,7 +94,7 @@ extension MiWebLogin {
             guard accepted.contains(where: { $0.name == "serviceToken" || $0.name == "miothealth_serviceToken" }),
                   let header = HTTPCookie.requestHeaderFields(with: accepted)["Cookie"], !header.isEmpty
             else { throw ServiceCallbackError.missingCookie }
-            return header
+            return (key, header)
         }
         throw ServiceCallbackError.hopLimit
     }

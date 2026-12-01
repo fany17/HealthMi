@@ -23,6 +23,14 @@ struct DailyTrend: Identifiable, Sendable {
 
 /// 从 HealthKit 读回摘要，让用户在 App 里直接看到已同步的数据。
 enum HealthKitReader {
+    static func ownSleep(from start: Date, to end: Date) async throws -> [HKCategorySample] {
+        let predicate = NSCompoundPredicate(andPredicateWithSubpredicates: [
+            HKQuery.predicateForSamples(withStart: start, end: end),
+            HKQuery.predicateForObjects(from: HKSource.default())
+        ])
+        return try await query(HKCategoryType(.sleepAnalysis), predicate: predicate).compactMap { $0 as? HKCategorySample }
+    }
+
     static func sleepDay(_ date: Date, calendar: Calendar) async throws -> SleepDay {
         let day = calendar.dateInterval(of: .day, for: date)!
         let predicate = HKQuery.predicateForSamples(withStart: day.start, end: day.end)

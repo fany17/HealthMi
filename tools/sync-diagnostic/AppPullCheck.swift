@@ -19,6 +19,10 @@ enum AppPullCheck {
                                                     metrics: loginCounts, protocols: [FixtureProtocol.self])
         try check(grant.cookies == FixtureProtocol.PullCase.empty.cookie && grant.ssecurity == Array(FixtureProtocol.secret)
                   && loginCounts.snapshot.requests == 3, "App 冷启动接受未轮换账号 Token 的成功响应，保留中间回调发放的服务 Cookie")
+        let headerGrant = try await MiSessionClient.login(userId: "fixture-user", passToken: "fixture-header-key",
+                                                         protocols: [FixtureProtocol.self])
+        try check(headerGrant.ssecurity == Array(FixtureProtocol.secret) && headerGrant.cookies == FixtureProtocol.PullCase.empty.cookie,
+                  "App 接受小米受信任回调签发的服务密钥")
         for input in ["fixture-external", "fixture-bad-hop"] {
             do {
                 _ = try await MiSessionClient.login(userId: "fixture-user", passToken: input, protocols: [FixtureProtocol.self])

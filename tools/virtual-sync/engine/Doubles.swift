@@ -61,6 +61,10 @@ actor MiAPIClient {
     let items: [MiItem]
     let failure: Bool
     var windows: [ClosedRange<Int>] = []
+    private var scripted: [ClosedRange<Int>: [MiItem]] = [:]
+    func returnRows(_ rows: [MiItem], for window: SyncDateRange) {
+        scripted[window.startTime...window.endTime] = rows
+    }
     init(items: [MiItem] = [], failure: Bool = false) { self.items = items; self.failure = failure }
     func beginRun(background: Bool, incremental: Bool = true) async {}
     func requestCounts() async -> RequestCounts { RequestCounts(requests: windows.count, retries: 0, pages: windows.count) }
@@ -68,6 +72,7 @@ actor MiAPIClient {
     func fetchData(key: String, startTime: Int, endTime: Int, paddedSingleDay: Bool = false) async throws -> [MiItem] {
         windows.append(startTime...endTime)
         if failure { throw VirtualError.fetch }
+        if let rows = scripted[startTime...endTime] { return rows }
         return items.filter { ($0.time ?? 0) >= startTime && ($0.time ?? 0) <= endTime }
     }
     func fetchSportRecords(startTime: Int, endTime: Int) async throws -> [MiItem] { [] }

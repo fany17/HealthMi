@@ -49,6 +49,7 @@ def main():
         return
     if args.suite == "engine":
         output.mkdir(parents=True, exist_ok=True)
+        (output / "SleepPull.swift").write_text((root / "HealthMi/Sync/SleepPull.swift").read_text())
         engine = args.engine or root / "HealthMi/Sync/SyncEngine.swift"
         (output / "SyncEngine.swift").write_text(engine.read_text().replace("import HealthKit\n", ""))
         for name in ("MiModels", "MiParser"):

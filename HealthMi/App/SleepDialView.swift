@@ -1,7 +1,8 @@
 import SwiftUI
 
 struct SleepDialView: View {
-    let timeZone: TimeZone
+    let region: MiRegion
+    private var timeZone: TimeZone { region.timeZone }
     let refresh: Date?
     @Environment(\.scenePhase) private var scenePhase
     @State private var date = Date()
@@ -19,6 +20,7 @@ struct SleepDialView: View {
     var body: some View {
         Section("全天卧床") {
             DatePicker("日期", selection: $date, in: ...Date(), displayedComponents: .date)
+            NavigationLink("核对这晚的小米睡眠") { SleepNightAuditView(date: date, region: region) }
             if let failure {
                 Text("读取 Apple 健康失败：\(failure)").foregroundStyle(.secondary)
             } else if let day {

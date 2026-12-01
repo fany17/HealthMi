@@ -47,7 +47,7 @@ struct DashboardView: View {
         @Bindable var model = model
         NavigationStack {
             List {
-                SleepDialView(timeZone: region.timeZone, refresh: model.lastRunMetric?.startedAt)
+                SleepDialView(region: region, refresh: model.lastRunMetric?.startedAt)
                 Section("账号") {
                     LabeledContent("小米账号", value: model.accountID)
                     LabeledContent("连接状态", value: model.connected ? "已连接" : "未连接")

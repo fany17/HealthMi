@@ -75,8 +75,9 @@ actor MiAPIClient {
     private var state: MiSessionState?
     private let session: URLSession
 
-    init(region: MiRegion = .current) {
+    init(region: MiRegion = .current, restoring state: MiSessionState? = nil) {
         self.region = region
+        self.state = state
         let config = URLSessionConfiguration.ephemeral
         // 与 Python 一致：手动管理 Cookie，不交给 URLSession 的存储。
         config.httpCookieStorage = nil
@@ -86,6 +87,11 @@ actor MiAPIClient {
     }
 
     var isConnected: Bool { state != nil }
+
+    func independentSession() throws -> MiAPIClient {
+        guard let state else { throw MiAPIError.notConnected }
+        return MiAPIClient(region: region, restoring: state)
+    }
 
     func beginRun(background: Bool, incremental: Bool = true) {
         self.background = background

@@ -1,4 +1,5 @@
 import XCTest
+import HealthKit
 @testable import HealthMi
 
 /// 校验从 Python `iter_*` 移植的解析逻辑。
@@ -15,6 +16,35 @@ final class MiParserTests: XCTestCase {
             valueData = nil
         }
         return MiItem(time: time, zoneOffset: zoneOffset, zoneName: "Asia/Shanghai", sid: sid, key: key, category: nil, valueData: valueData)
+    }
+
+    func testSameNightAcrossTwoRealQueryShapesAndHealthReadback() throws {
+        let zone = MiRegion.cn.timeZone
+        let base = SyncDateRange.calendar(in: zone).startOfDay(for: Date(timeIntervalSince1970: 1_782_000_000))
+        let t = Int(base.timeIntervalSince1970)
+        let night = try SyncDateRange(start: base, end: base, timeZone: zone, now: base)
+        func row(_ a: Int, _ b: Int) -> MiItem {
+            item(time: t, value: ["bedtime": t+a, "wake_up_time": t+b, "score": 75,
+                                  "items": [["start_time": t+a, "end_time": t+b, "state": 2]]], sid: "fixture")
+        }
+        let main = row(-7200, 3600), nap = row(36000, 37800)
+        let bad = item(time: t, value: ["wake_up_time": t+100], sid: "fixture")
+        let short = SleepWindowResult(window: night, rows: [nap, bad], pages: 1, night: night)
+        let wide = SleepWindowResult(window: night, rows: [main, bad, bad], pages: 2, night: night)
+        XCTAssertEqual(short.uniqueRowCount(comparedTo: wide), 1)
+        XCTAssertEqual(wide.uniqueRowCount(comparedTo: short), 2)
+        XCTAssertEqual(wide.target.values.reduce(0, +), 3)
+        XCTAssertEqual(wide.parsed, 1)
+        let samples = SleepNightAudit.samples(short: short, wide: wide, night: night)
+        XCTAssertEqual(samples.count, 4)
+        let stages = samples.filter { $0.value != HKCategoryValueSleepAnalysis.inBed.rawValue }
+        let plan = SleepNightAudit.compare(expected: samples, existing: stages)
+        XCTAssertEqual(plan.matched, 2)
+        XCTAssertEqual(plan.missing.count, 2)
+        XCTAssertTrue(SleepNightAudit.compare(expected: samples, existing: stages + plan.missing).missing.isEmpty)
+        let existing = HKCategorySample(type: HKCategoryType(.sleepAnalysis), value: HKCategoryValueSleepAnalysis.awake.rawValue,
+                                        start: base.addingTimeInterval(-100), end: base.addingTimeInterval(100))
+        XCTAssertEqual(SleepNightAudit.compare(expected: stages, existing: [existing]).protected, 1)
     }
 
     func testDailyActivityAggregation() {

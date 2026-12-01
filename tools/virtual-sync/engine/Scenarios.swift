@@ -230,6 +230,30 @@ import Foundation
         }
         let failedCounts = await failedClient.requestCounts()
         check("shared sleep query failure is not downloaded again for HRV and respiratory rate", failedCounts.requests == 1)
+        let zone = MiRegion.cn.timeZone
+        let older = today.addingTimeInterval(-4 * 86400)
+        let newer = older.addingTimeInterval(86400)
+        let twoDays = try SyncDateRange(start: older, end: newer, timeZone: zone)
+        let secondDay = try SyncDateRange(start: newer, end: newer, timeZone: zone)
+        let full = try SleepPull.window(for: twoDays, now: today)
+        let narrow = try SleepPull.window(for: secondDay, now: today)
+        let firstNight = try sleepItem(older.addingTimeInterval(7200))
+        let recoveredNight = try sleepItem(newer.addingTimeInterval(7200))
+        let asymmetric = MiAPIClient()
+        await asymmetric.returnRows([firstNight], for: full)
+        await asymmetric.returnRows([firstNight, recoveredNight], for: narrow)
+        let recoveredStore = VirtualStore()
+        let checkedEngine = SyncEngine(client: asymmetric, writer: HealthWriter(store: recoveredStore), timeZone: zone)
+        await checkedEngine.beginRun(background: false, incremental: false)
+        let recovered = try await checkedEngine.sync(type: .sleep, highWater: nil, backfillDays: 2,
+                                                    forceBackfill: true, range: twoDays, now: today)
+        let calls = await asymmetric.windows
+        check("backfill checks the missing wake day and writes both nights", calls == [
+            full.startTime...full.endTime, narrow.startTime...narrow.endTime] && recovered.added == 2)
+        await checkedEngine.beginRun(background: false, incremental: false)
+        let repeated = try await checkedEngine.sync(type: .sleep, highWater: nil, backfillDays: 2,
+                                                   forceBackfill: true, range: twoDays, now: today)
+        check("repeat backfill retains one copy per recovered stage", repeated.fetched == 2 && recoveredStore.samples.count == 2)
         print("\(count - failed)/\(count) engine scenarios passed")
         if failed > 0 { exit(1) }
     }
